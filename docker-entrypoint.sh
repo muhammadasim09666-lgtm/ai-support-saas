@@ -11,10 +11,24 @@
 # files over HTTP (Day 24: local disk `serve: false`).
 set -e
 
+# One-off commands (e.g. `docker run --rm <image> php artisan
+# key:generate --show`) run instead of the server, like the base
+# image's entrypoint does — otherwise they silently start Apache.
+if [ "$#" -gt 0 ]; then
+    exec "$@"
+fi
+
 # Render sets $PORT; Apache must listen on it (default 80).
 PORT="${PORT:-80}"
 sed -i "s/Listen 80/Listen ${PORT}/" /etc/apache2/ports.conf
 sed -i "s/<VirtualHost \*:80>/<VirtualHost \*:${PORT}>/" /etc/apache2/sites-enabled/000-default.conf
+
+# DocumentRoot: the php:8.3-apache base image applies
+# $APACHE_DOCUMENT_ROOT in its own entrypoint, which this script
+# replaces — so apply it here. Without this, Apache serves
+# /var/www/html (no index.php there) and every Laravel route 404s.
+: "${APACHE_DOCUMENT_ROOT:=/var/www/html/public}"
+sed -ri -e "s!/var/www/html!${APACHE_DOCUMENT_ROOT}!g" /etc/apache2/sites-enabled/000-default.conf
 
 # APP_URL: Render provides RENDER_EXTERNAL_URL on every deploy.
 # Use it unless APP_URL was set explicitly in the dashboard —
