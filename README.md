@@ -7,10 +7,20 @@ exact source chunk, or an honest "I don't know" when the documents
 don't contain the answer. Multi-tenant by design: every organization
 sees only its own documents, conversations, and usage.
 
-Status: MVP built through Day 29 of a 30-day plan (1 hour/day, $0
-budget) · **291 tests passing (1,844 assertions)** · 15 migrations ·
-Laravel 13 + React · Deploy: Docker + Render config ready, not yet
-deployed (see [Deployment](#deployment)).
+Status: **30-day plan complete** (2026-12-03, 1 hour/day, $0
+budget) · **291 tests passing (1,848 assertions)** · 15 migrations ·
+Laravel 13 + React · GitHub: live · Deploy: Docker + Render config
+ready, not yet deployed (see [Deployment](#deployment)).
+
+## 30-day plan — complete
+
+The 30-day plan finished on 2026-12-03. [Month review](docs/REVIEW.md)
+answers every technical and product check with evidence and scores
+the Definition of Done **24 of 26** (React 19 and shadcn/ui not
+done). [Next 90 days](docs/NEXT-90-DAYS.md) is the client-acquisition
+and product-improvement plan: deploy, real-provider verification,
+profiles live, first proposals. Honest headline: no live deployment,
+no real-provider call, no clients, no income yet.
 
 ## Problem
 
@@ -348,7 +358,7 @@ php artisan test --filter=DocumentsTest
 npm run build                       # runs tsc first — the only automated check on React/TSX
 ```
 
-**291 tests passing (1,844 assertions)** as of Day 27,
+**291 tests passing (1,848 assertions)** as of Day 30,
 2026-12-03. The suite covers, per
 [docs/TESTING.md](docs/TESTING.md): registration/login and the
 Breeze auth flows, organization access and tenant isolation
@@ -385,12 +395,13 @@ serves), `render.yaml` (free tier, health check `GET /up`),
 and a commented production block in `.env.example`.
 
 **Not yet deployed.** There is no live instance and no hosting
-account. The GitHub repo exists —
+account. The GitHub repo is live —
 https://github.com/muhammadasim09666-lgtm/ai-support-saas (public,
-created by the owner on 2026-12-03) — but the code push is pending
-the Muse GitHub App being installed on the repo (Muse cannot
-create repos on this account: GitHub returns 403 on creation, and
-the push returns 403 until the app is installed). Render requires
+created by the owner on 2026-12-03; code pushed 2026-12-03) — but
+the demo screenshots and video are not on GitHub (the push tool
+rejects binaries), so the demo links in this README 404 on
+GitHub until those files are hosted elsewhere (see
+[Next 90 days](docs/NEXT-90-DAYS.md), Week 1). Render requires
 a card even for the Free tier ($1 temporary authorization). **Honest caveat:** on Render Free the
 filesystem is ephemeral, so the SQLite database and uploaded
 documents are lost on redeploy/restart unless a persistent disk
@@ -434,5 +445,7 @@ saga (six VM wipes) and every bug found along the way.
 
 ## Next step
 
-**Day 30 — Review and next 90 days:** full 30-day review, what was
-achieved, and the plan for the next 90 days.
+**Week 1 of the 90-day plan** ([docs/NEXT-90-DAYS.md](docs/NEXT-90-DAYS.md)):
+host the demo screenshots + video so the README's demo links work
+from GitHub, start the Render deploy (card decision pending), and
+put the Upwork profile live for this specialization.

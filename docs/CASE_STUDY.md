@@ -14,11 +14,8 @@ Days 1–29 complete at the time of writing. **291 tests passing
 
 **Repository:**
 https://github.com/muhammadasim09666-lgtm/ai-support-saas
-(public; created by the owner on 2026-12-03 — the code push was
-pending the Muse GitHub App being installed on the repo at the
-time of writing, so the repo may still be empty when you read
-this; the code lives in the project and the push follows as soon
-as access is granted).
+(public; created by the owner on 2026-12-03; the code was pushed
+on 2026-12-03 — Days 1–29 plus the `/usage` sidebar fix).
 
 **Demo:** screenshots and a short video in [docs/demo/](demo/)
 (see [docs/DEMO.md](DEMO.md) for the script and how they were
@@ -315,9 +312,8 @@ captured on Day 29 (see [docs/DEMO.md](DEMO.md)).
 provider is a mock that measures word overlap, not meaning; live
 Ollama/OpenAI behavior is `Http::fake` bodies only, never a real
 call. The Dockerfile has never been built (no Docker on the dev
-server) and there is no live deployment — the GitHub repo exists
-but the code push was pending the Muse GitHub App being installed
-on it, and Render requires a card even for the Free tier. There
+server) and there is no live deployment — the code is on GitHub
+(pushed 2026-12-03) and Render requires a card even for the Free tier. There
 are no coverage numbers (no Xdebug/PCOV), no frontend test runner
 (no Vitest), and the disconnect partial-save rule cannot be
 exercised in PHPUnit. On Render Free the filesystem is ephemeral,
