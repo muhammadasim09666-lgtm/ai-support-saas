@@ -34,6 +34,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libicu-dev \
         libonig-dev \
         libsqlite3-dev \
+        libxml2-dev \
         poppler-utils \
     && docker-php-ext-install -j"$(nproc)" \
         pdo_sqlite \
