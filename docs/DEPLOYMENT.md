@@ -191,16 +191,20 @@ up", contains no "Exception" / "Stack trace" / "APP_KEY").
 
 ## What is NOT verified
 
-- **The Dockerfile has never been built.** Docker is not
-  installed on the dev server. The first deploy validates it
-  (and will probably need a small fix — that is normal).
-- **Trusted-proxy behavior is unverified.** The config is the
-  standard Laravel setup for a proxied host, but no proxy exists
-  on the dev server to test against. If the deployed app
-  generates `http://` URLs or the login throttle behaves oddly,
-  this is the first place to look.
-- **No live deploy was attempted.** No account, no repo, no
-  service, no card, no money spent.
+- **The Dockerfile has been built** — on the VPS deploy
+  2026-12-03 (Hostinger, Docker + Traefik). The first build
+  found two defects, both fixed in the repo: missing
+  `libxml2-dev`, and the entrypoint never applying
+  `APACHE_DOCUMENT_ROOT`. The image builds clean now.
+- **Trusted-proxy behavior is exercised in production** behind
+  Traefik (HTTPS works, secure session cookies are set), but it
+  was never tested against a proxy on the dev server. If the
+  deployed app generates `http://` URLs or the login throttle
+  behaves oddly, this is the first place to look.
+- **Live deploy: done on a VPS, not on Render.** The app is
+  live at https://ai-support.srv2057507.hstgr.cloud (own Docker
+  container, Traefik route, Let's Encrypt). No Render service
+  exists — Render still needs a card even for Free.
 - **No real provider in production.** `AI_PROVIDER=mock` stays
   the default. Before pointing real users at a real provider,
   re-test prompt injection against that provider (Day 24) and

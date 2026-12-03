@@ -4,9 +4,10 @@
 # serves the app. No build step is skipped: public/build is
 # git-ignored, so the image MUST build the assets itself.
 #
-# Untested by a real build: Docker is not installed on the dev
-# server, so this file has never been built. The first deploy
-# validates it — see docs/DEPLOYMENT.md ("What is NOT verified").
+# Built on the VPS deploy 2026-12-03 (Hostinger, Docker + Traefik):
+# the first build found two defects, both fixed in the repo —
+# missing libxml2-dev (Dockerfile) and the entrypoint never
+# applying APACHE_DOCUMENT_ROOT — see docs/DEPLOYMENT.md.
 
 # ---- Stage 1: frontend assets ------------------------------------
 FROM node:22-bookworm-slim AS assets

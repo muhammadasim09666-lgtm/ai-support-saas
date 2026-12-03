@@ -45,6 +45,15 @@ mkdir -p database storage/app/private storage/framework/cache \
 
 php artisan migrate --force
 
+# The entrypoint runs as root, so the SQLite file it touches is
+# root-owned — but Apache runs as www-data and must write to it
+# (sessions live in the database). Without this chown, a fresh
+# volume gives "attempt to write a readonly database" on every
+# page. Ownership persists in the volume, so this only matters
+# on a fresh volume — but it must run every start, because the
+# file is created on the first start.
+chown -R www-data:www-data database
+
 # Cache config/routes/views now that the env is final. These must
 # succeed — a failure here fails the deploy instead of serving a
 # half-configured app.
