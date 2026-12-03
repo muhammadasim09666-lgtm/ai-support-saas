@@ -1,0 +1,24 @@
+# Day 27 — keep secrets, build output, and local state out of
+# the Docker build context. The image must build its own assets
+# (public/build is git-ignored) and must never contain a .env
+# or a database file.
+.git
+.github
+.env
+.env.*
+!.env.example
+vendor
+node_modules
+database/*.sqlite
+storage/logs/*
+storage/framework/cache/*
+storage/framework/sessions/*
+storage/framework/views/*
+storage/app/private/*
+public/build
+public/hot
+tests
+phpunit.xml
+.phpunit.result.cache
+.idea
+.vscode

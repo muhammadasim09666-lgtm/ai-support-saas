@@ -1,0 +1,75 @@
+# Day 27 — Render deployment (Docker web service, free tier).
+#
+# PREPARATION ONLY: nothing here deploys itself. Jackson creates
+# the GitHub repo, connects it in the Render dashboard, and creates
+# the service from this file — see docs/DEPLOYMENT.md for the steps.
+#
+# CARD WARNING: Render requires a card even for the Free tier
+# ($1 temporary authorization). Jackson previously declined to add
+# one for the business-dashboard deploy, so a live deploy here
+# waits on the same decision. Do not "work around" this.
+#
+# Secrets (sync: false) are set in the Render dashboard, never in
+# this file. APP_KEY: generate with `php artisan key:generate
+# --show` and paste the value. APP_URL: set to the service's
+# .onrender.com URL after the first deploy — or leave it unset
+# and the entrypoint uses RENDER_EXTERNAL_URL automatically.
+
+services:
+  - type: web
+    name: ai-support-saas
+    env: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /up
+    envVars:
+      - key: APP_NAME
+        value: AI Support SaaS
+      - key: APP_ENV
+        value: production
+      - key: APP_DEBUG
+        value: "false"
+      - key: APP_KEY
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: LOG_CHANNEL
+        value: stderr
+      - key: LOG_LEVEL
+        value: warning
+      - key: SESSION_DRIVER
+        value: database
+      - key: SESSION_SECURE_COOKIE
+        value: "true"
+      - key: SESSION_ENCRYPT
+        value: "true"
+      - key: QUEUE_CONNECTION
+        value: database
+      - key: CACHE_STORE
+        value: database
+      - key: DB_CONNECTION
+        value: sqlite
+      - key: AI_PROVIDER
+        value: mock
+      - key: OPENAI_API_KEY
+        sync: false # only if AI_PROVIDER is changed to openai
+
+  # Persistent disk (commented out on purpose): the free tier has
+  # an EPHEMERAL filesystem, so the SQLite file and every uploaded
+  # document are LOST on redeploy/restart. A Render disk fixes
+  # that — but disks require a paid instance type. Uncomment only
+  # after choosing the paid option; see docs/DEPLOYMENT.md item 7
+  # for the three options and their trade-offs.
+  #
+  # - type: web
+  #   ...
+  #   disk:
+  #     name: ai-support-saas-data
+  #     mountPath: /var/www/html/database
+  #     sizeGB: 1
+  #
+  # NOTE: a disk mounted on database/ alone would save the SQLite
+  # file but NOT storage/app/private (uploads). Persisting both
+  # needs the storage directory on a disk too — or Postgres +
+  # object storage instead. Do not uncomment this block expecting
+  # it to save uploads.
