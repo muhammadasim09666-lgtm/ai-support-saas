@@ -10,8 +10,9 @@ use Tests\TestCase;
 /**
  * Day 10 — document status lifecycle contract for Day 11's
  * processing job. Valid path: pending → processing → ready, or
- * pending/processing → failed. Ready and failed are terminal; there
- * is no way back, and an unknown status is rejected outright.
+ * pending/processing → failed. Ready is terminal; failed can only
+ * return to pending via retry (Day 34), never straight to
+ * processing or ready — and an unknown status is rejected outright.
  */
 class DocumentStatusTest extends TestCase
 {
@@ -55,11 +56,17 @@ class DocumentStatusTest extends TestCase
         $document->transitionTo('pending');
     }
 
-    public function test_failed_is_terminal(): void
+    /**
+     * Day 34 — failed is no longer fully terminal: the one way
+     * back is to pending (retry), and only through retryProcessing()
+     * in practice. A failed document must never jump straight to
+     * processing or ready — the job always starts from pending.
+     */
+    public function test_failed_can_only_return_to_pending(): void
     {
         $document = Document::factory()->create(['status' => 'failed']);
 
-        $this->assertFalse($document->canTransitionTo('pending'));
+        $this->assertTrue($document->canTransitionTo('pending'));
         $this->assertFalse($document->canTransitionTo('processing'));
         $this->assertFalse($document->canTransitionTo('ready'));
 

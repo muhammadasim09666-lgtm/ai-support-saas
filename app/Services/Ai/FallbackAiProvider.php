@@ -118,6 +118,15 @@ class FallbackAiProvider implements AiProvider
                 throw new AiProviderTimeoutException($message, 0, $fallbackFailure);
             }
 
+            // Day 47 — same rule for rate limits: both
+            // rate-limited means the combined failure is a
+            // rate limit too.
+            if ($primaryFailure instanceof AiProviderRateLimitException
+                && $fallbackFailure instanceof AiProviderRateLimitException
+            ) {
+                throw new AiProviderRateLimitException($message, 0, $fallbackFailure);
+            }
+
             throw new AiProviderException(
                 $message,
                 0,
@@ -221,6 +230,15 @@ class FallbackAiProvider implements AiProvider
                 && $fallbackFailure instanceof AiProviderTimeoutException
             ) {
                 throw new AiProviderTimeoutException($message, 0, $fallbackFailure);
+            }
+
+            // Day 47 — same rule for rate limits: both
+            // rate-limited means the combined failure is a
+            // rate limit too.
+            if ($primaryFailure instanceof AiProviderRateLimitException
+                && $fallbackFailure instanceof AiProviderRateLimitException
+            ) {
+                throw new AiProviderRateLimitException($message, 0, $fallbackFailure);
             }
 
             throw new AiProviderException(

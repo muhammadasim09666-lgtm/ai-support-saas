@@ -124,11 +124,31 @@ All org-scoped, SQLite-friendly, optional `?Carbon $since`
 
 - `totalsForOrganization($org, $since)` →
   `['requests', 'input_tokens', 'output_tokens',
-  'total_tokens', 'estimated_cost' (float)]`.
+  'total_tokens', 'estimated_cost' (float),
+  'estimated_requests' (int)]`.
 - `byProvider($org, $since)` → one entry per provider with
   the same aggregates, most requests first.
 - `byRequestType($org, $since)` → one entry per request
   type, same shape.
+
+## Honest display (Day 42)
+
+- Every aggregate also carries `estimated_requests` — how
+  many rows in it the provider did not report token counts
+  for. The Usage page renders any cost containing estimated
+  rows as approximate: `~$` plus at most 2 significant
+  figures (`formatUsdApprox`), while reported-only costs
+  render exactly (`formatUsd`). A `$0.00` cost is exact, never
+  `~$0.00`. The totals card and the amber banner say the cost
+  is approximate whenever estimated rows are present, and the
+  page footnotes the pricing snapshot date (Dec 3, 2026).
+- The page distinguishes "no usage ever" from "no usage in
+  this period" (`has_any_usage` prop): a 7-day view of an org
+  with older usage says "No usage in this period", not "No AI
+  usage yet".
+- Recent rows keep their per-row Estimated/Reported badge,
+  and their timestamps render in the viewer's local time
+  (`formatDateTime`, Day 40 follow-up).
 
 ## Schema note
 

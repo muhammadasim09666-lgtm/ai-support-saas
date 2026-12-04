@@ -232,6 +232,31 @@ class SecurityReviewTest extends TestCase
         $this->assertFalse($userB->belongsToOrganization($org));
     }
 
+    /**
+     * Day 45 — the rename endpoint (Day 43) is the one new update
+     * endpoint the Day 24 probes never saw. It takes only the
+     * validated `name`; a forged slug or owner must be ignored.
+     */
+    public function test_organization_rename_ignores_hostile_fields(): void
+    {
+        ['userA' => $userA, 'userB' => $userB, 'orgA' => $orgA] = $this->seedWorld();
+
+        $this->actingAs($userA)
+            ->put(route('organizations.update', $orgA), [
+                'name' => 'Renamed Org',
+                'slug' => 'hijacked',
+                'user_id' => $userB->id,
+            ])
+            ->assertRedirect(route('organizations.show', $orgA));
+
+        $orgA->refresh();
+
+        $this->assertSame('Renamed Org', $orgA->name);
+        $this->assertSame('org-a', $orgA->slug);
+        $this->assertSame($userA->id, $orgA->user_id);
+        $this->assertFalse($userB->belongsToOrganization($orgA));
+    }
+
     // -----------------------------------------------------------------
     // Tenant isolation, re-probed on every resource route
     // -----------------------------------------------------------------
@@ -255,6 +280,23 @@ class SecurityReviewTest extends TestCase
         $this->actingAs($userB)->postJson(route('conversations.messages.stream', $convA), ['message' => 'hi'])->assertForbidden();
         $this->actingAs($userB)->get(route('organizations.show', $orgA))->assertForbidden();
         $this->actingAs($userB)->post(route('organizations.switch', $orgA))->assertForbidden();
+
+        // Day 45 — the routes added since Day 24 must be in this
+        // list too, or the "every resource route" claim goes stale:
+        // document retry (Day 34), chat retry (Day 39), org rename
+        // and member role change (Day 43). Each resolves the org
+        // first, so a non-member gets 403 before any other check.
+        $this->actingAs($userB)->post(route('documents.retry', $docA))->assertForbidden();
+        $userMessage = Message::factory()->create([
+            'conversation_id' => $convA->id,
+            'role' => 'user',
+            'content' => 'What is the refund policy?',
+        ]);
+        $this->actingAs($userB)->postJson(route('conversations.messages.retry', [$convA, $userMessage]))->assertForbidden();
+        $this->actingAs($userB)->put(route('organizations.update', $orgA), ['name' => 'Hacked'])->assertForbidden();
+        $this->assertSame('Org A', $orgA->fresh()->name);
+        $this->actingAs($userB)->patch(route('organizations.members.update', [$orgA, $userA]), ['role' => 'admin'])->assertForbidden();
+        $this->assertSame('owner', $userA->roleIn($orgA));
 
         // Usage is session-scoped: userB sees orgB's totals only.
         $this->actingAs($userB)->get(route('usage'))

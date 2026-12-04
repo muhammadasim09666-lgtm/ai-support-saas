@@ -246,7 +246,7 @@ class AiUsageServiceTest extends TestCase
         $org = $this->makeOrg($user);
 
         $this->assertSame(
-            ['requests' => 0, 'input_tokens' => 0, 'output_tokens' => 0, 'total_tokens' => 0, 'estimated_cost' => 0.0],
+            ['requests' => 0, 'input_tokens' => 0, 'output_tokens' => 0, 'total_tokens' => 0, 'estimated_cost' => 0.0, 'estimated_requests' => 0],
             $this->service()->totalsForOrganization($org),
         );
         $this->assertSame([], $this->service()->byProvider($org));

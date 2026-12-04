@@ -2,7 +2,13 @@ import ApplicationLogo from '@/Components/ApplicationLogo';
 import Dropdown, { useDropdown } from '@/Components/Dropdown';
 import SidebarLink from '@/Components/SidebarLink';
 import { Link, usePage } from '@inertiajs/react';
-import { PropsWithChildren, ReactNode, useEffect, useState } from 'react';
+import {
+    PropsWithChildren,
+    ReactNode,
+    useEffect,
+    useRef,
+    useState,
+} from 'react';
 
 // Day 26 — the user menu button lives inside the Dropdown provider,
 // so it can report aria-expanded from the dropdown's own state.
@@ -14,7 +20,7 @@ function UserMenuButton({ name }: { name: string }) {
             type="button"
             aria-haspopup="menu"
             aria-expanded={open}
-            className="inline-flex items-center rounded-md border border-transparent bg-white px-3 py-2 text-sm font-medium leading-4 text-gray-500 transition duration-150 ease-in-out hover:text-gray-700 focus:outline-none"
+            className="inline-flex items-center rounded-md border border-transparent bg-white px-3 py-2 text-sm font-medium leading-4 text-gray-500 transition duration-150 ease-in-out hover:text-gray-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
         >
             {name}
 
@@ -43,6 +49,9 @@ export default function Authenticated({
     const organization = usePage().props.organization;
 
     const [showingSidebar, setShowingSidebar] = useState(false);
+    const menuButtonRef = useRef<HTMLButtonElement>(null);
+    const closeButtonRef = useRef<HTMLButtonElement>(null);
+    const sidebarWasOpen = useRef(false);
 
     // Day 26 — Escape closes the mobile drawer.
     useEffect(() => {
@@ -61,16 +70,24 @@ export default function Authenticated({
         return () => window.removeEventListener('keydown', onKeyDown);
     }, [showingSidebar]);
 
+    // Day 49 — move focus into the drawer when it opens, and back
+    // to the menu button when it closes, so keyboard users are
+    // never left focused on a hidden element.
+    useEffect(() => {
+        if (showingSidebar) {
+            sidebarWasOpen.current = true;
+            closeButtonRef.current?.focus();
+        } else if (sidebarWasOpen.current) {
+            sidebarWasOpen.current = false;
+            menuButtonRef.current?.focus();
+        }
+    }, [showingSidebar]);
+
     const navItems = [
         {
             name: 'Dashboard',
             href: route('dashboard'),
             active: route().current('dashboard'),
-        },
-        {
-            name: 'Knowledge Base',
-            href: route('knowledge-base'),
-            active: route().current('knowledge-base'),
         },
         {
             name: 'Documents',
@@ -111,6 +128,14 @@ export default function Authenticated({
 
     return (
         <div className="min-h-screen bg-gray-100">
+            {/* Day 49 — skip link, first in tab order. */}
+            <a
+                href="#main-content"
+                className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[60] focus:rounded-md focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-indigo-700 focus:ring-2 focus:ring-indigo-500"
+            >
+                Skip to main content
+            </a>
+
             {/* Mobile sidebar backdrop */}
             {showingSidebar && (
                 <div
@@ -141,8 +166,9 @@ export default function Authenticated({
                     </Link>
                     <button
                         type="button"
+                        ref={closeButtonRef}
                         onClick={() => setShowingSidebar(false)}
-                        className="inline-flex items-center justify-center rounded-md p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-500 focus:outline-none lg:hidden"
+                        className="inline-flex items-center justify-center rounded-md p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 lg:hidden"
                         aria-label="Close menu"
                     >
                         <svg
@@ -206,16 +232,15 @@ export default function Authenticated({
                         <div className="flex items-center gap-2">
                             <button
                                 type="button"
+                                ref={menuButtonRef}
                                 onClick={() =>
                                     setShowingSidebar(
                                         (previousState) => !previousState,
                                     )
                                 }
-                                className="inline-flex items-center justify-center rounded-md p-2 text-gray-400 transition duration-150 ease-in-out hover:bg-gray-100 hover:text-gray-500 focus:bg-gray-100 focus:text-gray-500 focus:outline-none lg:hidden"
+                                className="inline-flex items-center justify-center rounded-md p-2 text-gray-400 transition duration-150 ease-in-out hover:bg-gray-100 hover:text-gray-500 focus:bg-gray-100 focus:text-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 lg:hidden"
                                 aria-label={
-                                    showingSidebar
-                                        ? 'Close menu'
-                                        : 'Open menu'
+                                    showingSidebar ? 'Close menu' : 'Open menu'
                                 }
                                 aria-expanded={showingSidebar}
                                 aria-controls="main-navigation"
@@ -237,6 +262,7 @@ export default function Authenticated({
                             <Link
                                 href={route('dashboard')}
                                 className="lg:hidden"
+                                aria-label="AI Support SaaS — home"
                             >
                                 <ApplicationLogo className="block h-9 w-auto fill-current text-gray-800" />
                             </Link>
@@ -251,9 +277,7 @@ export default function Authenticated({
                                 </Dropdown.Trigger>
 
                                 <Dropdown.Content>
-                                    <Dropdown.Link
-                                        href={route('profile.edit')}
-                                    >
+                                    <Dropdown.Link href={route('profile.edit')}>
                                         Profile
                                     </Dropdown.Link>
                                     <Dropdown.Link
@@ -269,6 +293,21 @@ export default function Authenticated({
                     </div>
                 </header>
 
+                {/* Day 50 — demo-data banner: the current
+                    organization is the synthetic demo org, so
+                    every page says so instead of letting sample
+                    content pass as real customer data. */}
+                {organization?.is_demo && (
+                    <div
+                        role="status"
+                        className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-sm font-medium text-amber-800 sm:px-6 lg:px-8"
+                    >
+                        Demo data — this organization contains synthetic sample
+                        content from a fictional company, not real customer
+                        data.
+                    </div>
+                )}
+
                 {header && (
                     <div className="bg-white shadow">
                         <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
@@ -277,7 +316,12 @@ export default function Authenticated({
                     </div>
                 )}
 
-                <main>{children}</main>
+                {/* Day 49 — tabIndex -1 so the skip link moves
+                    focus here (a plain anchor target is not
+                    focusable, and focus would fall back to body). */}
+                <main id="main-content" tabIndex={-1}>
+                    {children}
+                </main>
             </div>
         </div>
     );

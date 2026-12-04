@@ -325,6 +325,16 @@ class OpenAiAiProvider implements AiProvider
         }
 
         if (! $response->successful()) {
+            // Day 47 — a 429 is its own failure type so the
+            // caller can answer "busy — try again in a moment"
+            // instead of a generic provider failure.
+            if ($response->status() === 429) {
+                throw new AiProviderRateLimitException(
+                    "OpenAI request to '{$path}' was rate limited (HTTP 429): ".
+                    mb_substr($response->body(), 0, 300)
+                );
+            }
+
             throw new AiProviderException(
                 "OpenAI request to '{$path}' failed with HTTP {$response->status()}: ".
                 mb_substr($response->body(), 0, 300)
@@ -374,6 +384,14 @@ class OpenAiAiProvider implements AiProvider
         }
 
         if (! $response->successful()) {
+            // Day 47 — a 429 is its own failure type (see post()).
+            if ($response->status() === 429) {
+                throw new AiProviderRateLimitException(
+                    "OpenAI request to '{$path}' was rate limited (HTTP 429): ".
+                    mb_substr($response->body(), 0, 300)
+                );
+            }
+
             throw new AiProviderException(
                 "OpenAI request to '{$path}' failed with HTTP {$response->status()}: ".
                 mb_substr($response->body(), 0, 300)

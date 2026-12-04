@@ -5,9 +5,11 @@ namespace App\Http\Controllers;
 use App\Models\Conversation;
 use App\Models\Message;
 use App\Services\Ai\AiProvider;
+use App\Services\Ai\AiProviderRateLimitException;
 use App\Services\Ai\AiProviderTimeoutException;
 use App\Services\AiUsageService;
 use App\Services\OrganizationContext;
+use App\Services\RagAnswer;
 use App\Services\RagService;
 use App\Services\RagSource;
 use App\Services\RagStream;
@@ -30,6 +32,10 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  * - POST /conversations                       create (JSON, 201)
  * - POST /conversations/{id}/messages         ask (JSON, 201) — see storeMessage
  * - POST /conversations/{id}/messages/stream  ask, streamed (SSE) — see storeMessageStream
+ * - POST /conversations/{id}/messages/{message}/retry  re-answer a saved
+ *   question that has no answer yet (JSON, 201) — see retryMessage
+ *   (Day 39: a safe retry — it never creates a second copy of the
+ *   question, unlike re-posting the same text after a failure)
  * - GET  /conversations/{id}                  show (Inertia, with messages)
  *
  * The resource's own organization is resolved through
@@ -50,6 +56,13 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  */
 class ConversationsController extends Controller
 {
+    /**
+     * Day 40 — a thread can grow without bound; the show page
+     * renders only the latest 100 messages and says so, instead
+     * of loading the whole history on every visit.
+     */
+    private const MESSAGE_HISTORY_LIMIT = 100;
+
     public function __construct(
         protected AiUsageService $usage,
     ) {}
@@ -169,6 +182,7 @@ class ConversationsController extends Controller
                 'model' => $provider->chatModel(),
                 'request_type' => 'chat',
                 'timeout' => $exception instanceof AiProviderTimeoutException,
+                'rate_limited' => $exception instanceof AiProviderRateLimitException,
                 'error' => $exception->getMessage(),
             ]);
 
@@ -178,13 +192,31 @@ class ConversationsController extends Controller
             ], 502);
         }
 
+        $assistantMessage = $this->persistAnswer($request, $conversation, $content, $answer, $provider);
+
+        $conversation->refresh()->loadCount('messages');
+
+        return response()->json([
+            'conversation' => $this->conversationArray($conversation),
+            'user_message' => $this->messageArray($userMessage),
+            'assistant_message' => $this->messageArray($assistantMessage),
+            'sources' => $this->sourcesArray($answer->sources),
+        ], 201);
+    }
+
+    /**
+     * Day 39 — save one answered question: the assistant message
+     * (with its sources in metadata, Day 19), the auto-title
+     * (only when the conversation has none yet) and the AiUsage
+     * row, in one transaction. Shared by storeMessage and
+     * retryMessage so a retried answer is indistinguishable in
+     * the database from a first answer.
+     */
+    protected function persistAnswer(Request $request, Conversation $conversation, string $content, RagAnswer $answer, AiProvider $provider): Message
+    {
         $assistantMessage = null;
 
-        DB::transaction(function () use ($conversation, $content, $answer, $provider, $request, &$assistantMessage) {
-            // Day 19: persist the answer's sources on the assistant
-            // message itself, so the thread can render them on
-            // reload — Day 18 returned them only in the ask
-            // response, where they vanished after the request.
+        DB::transaction(function () use ($request, $conversation, $content, $answer, $provider, &$assistantMessage) {
             $assistantMessage = $conversation->messages()->create([
                 'role' => 'assistant',
                 'content' => $answer->answer,
@@ -198,10 +230,10 @@ class ConversationsController extends Controller
             // Day 21 — usage goes through AiUsageService: the
             // provider's reported counts when it has any,
             // otherwise a chars/4 estimate flagged is_estimated.
-            // $provider->lastUsage() is read AFTER the RAG call
-            // above, so it holds this answer's counts — the
-            // retrieval embed happened first and writes to the
-            // separate embedding slot (lastEmbeddingUsage).
+            // $provider->lastUsage() is read AFTER the RAG call,
+            // so it holds this answer's counts — the retrieval
+            // embed happened first and writes to the separate
+            // embedding slot (lastEmbeddingUsage).
             $this->usage->record(
                 $conversation->organization,
                 $request->user(),
@@ -214,11 +246,76 @@ class ConversationsController extends Controller
             );
         });
 
+        return $assistantMessage;
+    }
+
+    /**
+     * Day 39 — safe retry: re-answer a question that was already
+     * saved but never answered (provider failed after the user
+     * message was stored). It creates exactly one assistant
+     * message and NO new user message, so retrying can never
+     * duplicate the question — the old retry path re-posted the
+     * same text and left two copies in the thread.
+     *
+     * Rejected with 422 when the message is not a question in
+     * this conversation, or when it already has an answer after
+     * it. A provider failure returns 502 with the saved
+     * user_message (same shape as storeMessage), so the client
+     * can retry again.
+     */
+    public function retryMessage(Request $request, Conversation $conversation, Message $message, RagService $rag, AiProvider $provider): JsonResponse
+    {
+        OrganizationContext::resolveForUser($request->user(), $conversation->organization);
+
+        Gate::authorize('create', [Message::class, $conversation]);
+
+        if ($message->conversation_id !== $conversation->id || $message->role !== 'user') {
+            return response()->json([
+                'message' => 'Only a question in this conversation can be retried.',
+            ], 422);
+        }
+
+        $alreadyAnswered = $conversation->messages()
+            ->where('id', '>', $message->id)
+            ->where('role', 'assistant')
+            ->exists();
+
+        if ($alreadyAnswered) {
+            return response()->json([
+                'message' => 'This question already has an answer.',
+            ], 422);
+        }
+
+        $content = $message->content;
+
+        try {
+            $answer = $rag->answer($conversation->organization, $content);
+        } catch (\Throwable $exception) {
+            Log::warning('RAG answer retry failed for conversation.', [
+                'conversation_id' => $conversation->id,
+                'organization_id' => $conversation->organization_id,
+                'user_id' => $request->user()->id,
+                'provider' => $provider->name(),
+                'model' => $provider->chatModel(),
+                'request_type' => 'chat',
+                'timeout' => $exception instanceof AiProviderTimeoutException,
+                'rate_limited' => $exception instanceof AiProviderRateLimitException,
+                'error' => $exception->getMessage(),
+            ]);
+
+            return response()->json([
+                'message' => $this->providerErrorMessage($exception),
+                'user_message' => $this->messageArray($message),
+            ], 502);
+        }
+
+        $assistantMessage = $this->persistAnswer($request, $conversation, $content, $answer, $provider);
+
         $conversation->refresh()->loadCount('messages');
 
         return response()->json([
             'conversation' => $this->conversationArray($conversation),
-            'user_message' => $this->messageArray($userMessage),
+            'user_message' => $this->messageArray($message),
             'assistant_message' => $this->messageArray($assistantMessage),
             'sources' => $this->sourcesArray($answer->sources),
         ], 201);
@@ -237,9 +334,11 @@ class ConversationsController extends Controller
      * - {"type":"delta","content":"..."} — one piece of the
      *   answer, in order. Concatenating all deltas gives the
      *   full answer text.
-     * - {"type":"done","user_message":{...},"assistant_message":{...},"sources":[...]}
+     * - {"type":"done","user_message":{...},"assistant_message":{...},"sources":[...],"conversation":{...}}
      *   — sent once, after the assistant message, usage row
-     *   and auto-title are saved in one transaction.
+     *   and auto-title are saved in one transaction. The
+     *   conversation carries its (possibly new) auto-title so
+     *   the thread header updates without a reload (Day 40).
      * - {"type":"error","message":"<plain message>"} — the
      *   provider failed. No assistant message and no usage row
      *   are saved (the user message stays saved). No stack
@@ -341,12 +440,18 @@ class ConversationsController extends Controller
                 'model' => $provider->chatModel(),
                 'request_type' => 'chat',
                 'timeout' => $exception instanceof AiProviderTimeoutException,
+                'rate_limited' => $exception instanceof AiProviderRateLimitException,
                 'error' => $exception->getMessage(),
             ]);
 
+            // Day 39 — the error event carries the saved user
+            // message, so the client can retry THIS question
+            // through the retry endpoint instead of re-posting
+            // the text and duplicating it.
             $this->sendSseEvent([
                 'type' => 'error',
                 'message' => $this->providerErrorMessage($exception),
+                'user_message' => $this->messageArray($userMessage),
             ]);
 
             return;
@@ -359,6 +464,11 @@ class ConversationsController extends Controller
             'user_message' => $this->messageArray($userMessage),
             'assistant_message' => $this->messageArray($assistantMessage, true),
             'sources' => $this->sourcesArray($stream->sources),
+            // Day 40 — the conversation with its (possibly new)
+            // auto-title, so the thread header updates without
+            // a reload. saveStreamedAnswer already updated the
+            // in-memory model, so this is the fresh title.
+            'conversation' => $this->conversationArray($conversation),
         ]);
     }
 
@@ -411,14 +521,21 @@ class ConversationsController extends Controller
      * Day 23 — what the user sees when the provider fails.
      * A timeout gets its own message ("took too long — try
      * again") so the user knows waiting and retrying is the
-     * right move; every other provider failure gets the generic
-     * one. Neither message ever carries provider detail, a
-     * stack trace, or an exception message.
+     * right move; a rate limit gets its own message too (Day
+     * 47: "busy — try again in a moment", so the user knows
+     * the service is throttling, not broken); every other
+     * provider failure gets the generic one. No message ever
+     * carries provider detail, a stack trace, or an exception
+     * message.
      */
     protected function providerErrorMessage(\Throwable $exception): string
     {
         if ($exception instanceof AiProviderTimeoutException) {
             return 'The AI service took too long to answer — please try again.';
+        }
+
+        if ($exception instanceof AiProviderRateLimitException) {
+            return 'The AI service is busy right now — please try again in a moment.';
         }
 
         return 'The AI assistant could not answer right now. Your message was saved — please try again.';
@@ -442,9 +559,17 @@ class ConversationsController extends Controller
 
         Gate::authorize('view', $conversation);
 
+        $totalMessages = $conversation->messages()->count();
+
+        // Day 40 — render only the latest 100 messages (newest
+        // first, then back into chronological order) and say so
+        // when older ones are hidden.
         $messages = $conversation->messages()
-            ->orderBy('id')
+            ->orderBy('id', 'desc')
+            ->limit(self::MESSAGE_HISTORY_LIMIT)
             ->get()
+            ->sortBy('id')
+            ->values()
             // Day 19: include persisted sources so the thread can
             // render them on reload. User messages and pre-Day 19
             // messages get an empty sources array.
@@ -454,7 +579,8 @@ class ConversationsController extends Controller
             'conversation' => [
                 'id' => $conversation->id,
                 'title' => $conversation->title ?? 'Untitled conversation',
-                'messages_count' => $conversation->messages()->count(),
+                'messages_count' => $totalMessages,
+                'messages_truncated' => $totalMessages > self::MESSAGE_HISTORY_LIMIT,
                 'organization' => $conversation->organization->name,
                 'created_at' => $conversation->created_at->toDateTimeString(),
                 'messages' => $messages,
@@ -512,6 +638,11 @@ class ConversationsController extends Controller
             'chunk_index' => $source->chunkIndex,
             'chunk_id' => $source->chunkId,
             'score' => $source->score,
+            // Day 35 — page/section when the chunk has them,
+            // null when it does not. The UI renders them only
+            // when present.
+            'page' => $source->page,
+            'section' => $source->section,
         ], $sources);
     }
 

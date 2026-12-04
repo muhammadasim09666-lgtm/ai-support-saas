@@ -54,9 +54,11 @@ class AuthenticationTest extends TestCase
 
     /**
      * Day 25 — login throttling (Breeze LoginRequest, 5 attempts
-     * per minute per email+IP): five wrong passwords are plain
+     * per minute per email): five wrong passwords are plain
      * failures, the sixth is refused as "too many login attempts"
-     * and the user is still a guest.
+     * and the user is still a guest. Day 46: the key is the
+     * email alone — see RateLimitingTest for the rotating
+     * X-Forwarded-For regression test.
      */
     public function test_login_is_throttled_after_five_failed_attempts(): void
     {

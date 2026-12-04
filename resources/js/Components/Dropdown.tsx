@@ -6,6 +6,7 @@ import {
     PropsWithChildren,
     SetStateAction,
     useContext,
+    useEffect,
     useState,
 } from 'react';
 
@@ -25,6 +26,25 @@ const Dropdown = ({ children }: PropsWithChildren) => {
     const toggleOpen = () => {
         setOpen((previousState) => !previousState);
     };
+
+    // Day 49 — Escape closes the menu (the trigger already reports
+    // aria-expanded; without this, keyboard users could not dismiss
+    // the menu without tabbing through it).
+    useEffect(() => {
+        if (!open) {
+            return;
+        }
+
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                setOpen(false);
+            }
+        };
+
+        window.addEventListener('keydown', onKeyDown);
+
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [open]);
 
     return (
         <DropDownContext.Provider value={{ open, setOpen, toggleOpen }}>

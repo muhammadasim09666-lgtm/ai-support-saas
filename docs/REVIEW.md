@@ -13,13 +13,18 @@ pipeline (validate → store privately → extract → chunk → embed →
 ready), grounded RAG chat with citations and an honest don't-know
 path, real SSE streaming, per-organization AI usage tracking with
 a dated pricing snapshot, rate limits and friendly error pages,
-Docker + Render deployment config, a portfolio README, a case
+Docker deployment config (VPS live since 2026-12-03; the
+Render config is superseded), a portfolio README, a case
 study, and a real demo (8 screenshots + 32-second video) that
 caught a real UI bug. The code is on GitHub
 (https://github.com/muhammadasim09666-lgtm/ai-support-saas,
 261 files pushed 2026-12-03). What the month did **not**
-produce: a live deployment, a real AI provider call, a client,
-or any income. Those are the next 90 days' work — see
+produce: a real AI provider call, a client,
+or any income. [Updated Day 37, 2026-12-04: the live deployment
+arrived the same evening as Day 30 — the app is live at
+https://ai-support.srv2057507.hstgr.cloud on a Hostinger VPS
+(own Docker container, Traefik, Let's Encrypt).] Those are the
+next 90 days' work — see
 [docs/NEXT-90-DAYS.md](NEXT-90-DAYS.md).
 
 **Numbers that are real:** 291 tests passing (1,848 assertions),
@@ -122,10 +127,11 @@ processed by the real job. `docs/DEPLOYMENT.md` wires
 `queue:work` into the container entrypoint.
 
 **Honest limit:** there is no queue supervisor, and the
-database queue is the $0 dev choice (no Redis). On Render
-Free the service spins down after inactivity and the worker
-stops with it, so an upload made while the service is asleep
-sits at `pending` until the next request wakes it.
+database queue is the $0 dev choice (no Redis). [Updated Day
+37: the app runs in a VPS container, not on Render, so there
+is no spin-down — but the worker is still backgrounded in the
+container with no supervisor, so if it dies an upload sits at
+`pending` until the container restarts.]
 
 ### Can I track AI usage?
 
@@ -313,13 +319,14 @@ task, not a rebuild.
 
 Plain list — no softening:
 
-- **No live deployment.** The Dockerfile has never been
-  built (no Docker on the dev server) and there is no live
-  instance. Render requires a card even for the Free tier ($1
-  temporary authorization); Jackson previously declined to
-  add one for the sibling dashboard project, and the same
-  decision is still open here. `docs/DEPLOYMENT.md` is a
-  checklist, not a deployment.
+- **Live deployment — arrived after Day 30.** [Updated Day
+  37, 2026-12-04: the app is live since 2026-12-03 at
+  https://ai-support.srv2057507.hstgr.cloud (Hostinger VPS, own
+  Docker container, Traefik + Let's Encrypt). The Dockerfile
+  was built on the VPS — two defects found and fixed there
+  (missing `libxml2-dev`; the entrypoint not applying
+  `APACHE_DOCUMENT_ROOT`). Render was superseded; no card was
+  ever added. `docs/DEPLOYMENT.md` records the live deploy.]
 - **No real-provider verification.** Ollama and OpenAI are
   implemented and tested with faked HTTP only. No real chat
   call, no real embedding call, no real streaming call has
@@ -338,10 +345,12 @@ Plain list — no softening:
 - **No coverage numbers, no frontend test runner.** No
   Xdebug/PCOV, no Vitest. The disconnect partial-save rule is
   untestable in PHPUnit; there is no end-to-end 500 test.
-- **No Postgres/object-storage migration.** On Render Free the
-  SQLite file and uploads are lost on redeploy/restart unless
-  a paid disk or a Postgres + object-storage migration happens
-  (options A/B/C in `docs/DEPLOYMENT.md`).
+- **No Postgres/object-storage migration.** [Updated Day 37:
+  on the live VPS deploy the SQLite file and uploads live in
+  named Docker volumes, so they survive container restarts and
+  redeploys. The migration itself is still not done — Postgres
+  + object storage remain future work (options A/B/C in
+  `docs/DEPLOYMENT.md`).]
 - **The `/usage` sidebar bug was found, not prevented.** The
   screenshots caught it on Day 29 and it was fixed after
   (commit `04977ae`) with a regression test. Count that as a

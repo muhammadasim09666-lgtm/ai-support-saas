@@ -4,12 +4,18 @@
 
 System packages installed with `apt` live outside the home directory
 and **do not survive a VM replacement**. PHP 8.3 + Composer were
-wiped seven times on 2026-12-03 (first before the Day 8 verification,
+wiped ten times: seven times on 2026-12-03 (first before the Day 8 verification,
 again before Day 10, again before Day 11 at ~14:05 PKT, again before
 Day 14 at ~14:59 PKT, again before Day 18 at ~15:44 PKT, again before
 Day 22 at ~16:55 PKT, again before Day 29 at ~13:59 PKT — the
 seventh time the system replay restored PHP 8.3.6 on its own and
 only Composer 2.11.3 had to be reinstalled via the official
+installer), an eighth time on 2026-12-04 morning (Composer restored
+via fallback phar download, SHA-256 verified), a ninth time mid-Day-41
+on 2026-12-04 (system replay restored PHP after ~14.5 min; Composer
+reinstalled via the official SHA-384-verified installer), and a
+tenth time during Day 54 on 2026-12-04 (system replay restored PHP
+8.3.6; Composer 2.11.3 reinstalled via the SHA-384-verified official
 installer). Node, git, and everything under `~/workspace`
 (including `vendor/` and `node_modules/`) survive; PHP does not.
 

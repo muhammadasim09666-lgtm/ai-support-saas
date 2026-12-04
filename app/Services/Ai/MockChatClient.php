@@ -26,7 +26,9 @@ use App\Services\RagService;
  *   though only the top chunk is quoted.
  *
  * Parsing assumption: a source block starts with a header line
- * exactly like "[1] Refund policy (chunk #0, score 0.87)" and
+ * exactly like "[1] Refund policy (chunk #0, score 0.87)" — or,
+ * since Day 35, with page/section detail before "chunk #", like
+ * "[1] Guide (p. 2, § Shipping, chunk #0, score 0.87)" — and
  * ends at the next such header (or at a "Note:" line, which
  * RagService appends when the context cap drops sources).
  * Chunk content is document text and will not contain such a
@@ -94,7 +96,7 @@ class MockChatClient implements ChatClient
     protected function firstSourceBlock(string $context): ?array
     {
         $parts = preg_split(
-            '/^\[(\d+)\] .+ \(chunk #\d+, score [0-9.]+\)$/m',
+            '/^\[(\d+)\] .+ \((?:p\. \d+, )?(?:§ .+, )?chunk #\d+, score [0-9.]+\)$/mu',
             $context,
             -1,
             PREG_SPLIT_DELIM_CAPTURE

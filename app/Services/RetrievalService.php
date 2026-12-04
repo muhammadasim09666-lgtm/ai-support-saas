@@ -33,6 +33,11 @@ use Illuminate\Support\Facades\Log;
  * low-thousands of chunks (milliseconds) and exactly wrong at
  * large scale; pgvector is the documented migration path (see
  * docs/EMBEDDINGS.md). Do not pretend this is indexed search.
+ * Day 48 — the scan is lean: scoring reads only id /
+ * document_id / embedding, and only the top-k winners are
+ * hydrated with content and documents. The cosine loop itself
+ * is still O(chunks); see docs/performance.md for the measured
+ * numbers.
  *
  * No LLM is involved here: this service returns chunks + scores
  * only. Answer generation is Day 16's RAG service.
@@ -71,44 +76,74 @@ class RetrievalService
 
         $queryVector = $this->embeddings->embed($query);
 
-        $chunks = DocumentChunk::query()
+        // Day 48 — score on a lean select: only the id, the
+        // document link, and the embedding are needed to rank.
+        // The old code hydrated every chunk as a full Eloquent
+        // model (content + metadata JSON + document) and only
+        // kept 5 of them — at 2,500 chunks that was ~8 MB of
+        // models for a top-5 answer. The winners are hydrated
+        // with their documents afterwards.
+        $scored = DocumentChunk::query()
             ->whereHas('document', function ($query) use ($organization) {
                 $query->where('organization_id', $organization->id)
                     ->where('status', 'ready');
             })
-            ->with('document')
+            ->select('id', 'document_id', 'embedding')
             ->get();
 
-        $results = [];
+        $ranked = [];
 
-        foreach ($chunks as $chunk) {
-            if ($chunk->embedding === null) {
+        foreach ($scored as $row) {
+            if ($row->embedding === null) {
                 continue;
             }
 
-            if (count($chunk->embedding) !== count($queryVector)) {
+            if (count($row->embedding) !== count($queryVector)) {
                 Log::warning('Skipping chunk with mismatched embedding dimensions during retrieval.', [
-                    'chunk_id' => $chunk->id,
-                    'chunk_dimensions' => count($chunk->embedding),
+                    'chunk_id' => $row->id,
+                    'chunk_dimensions' => count($row->embedding),
                     'query_dimensions' => count($queryVector),
                 ]);
 
                 continue;
             }
 
-            $score = VectorMath::cosineSimilarity($queryVector, $chunk->embedding);
+            $score = VectorMath::cosineSimilarity($queryVector, $row->embedding);
 
             if ($minScore !== null && $score < $minScore) {
                 continue;
             }
 
-            $results[] = new RetrievedChunk($chunk, $chunk->document, $score);
+            $ranked[] = ['id' => $row->id, 'score' => $score];
         }
 
         // Score descending; ties break by chunk id ascending so
         // the order is deterministic and independent of row order.
-        usort($results, fn (RetrievedChunk $a, RetrievedChunk $b) => $b->score <=> $a->score ?: $a->chunk->id <=> $b->chunk->id);
+        usort($ranked, fn (array $a, array $b) => $b['score'] <=> $a['score'] ?: $a['id'] <=> $b['id']);
 
-        return array_slice($results, 0, $topK);
+        $top = array_slice($ranked, 0, $topK);
+
+        if ($top === []) {
+            return [];
+        }
+
+        $chunks = DocumentChunk::with('document')
+            ->whereIn('id', array_column($top, 'id'))
+            ->get()
+            ->keyBy('id');
+
+        $results = [];
+
+        foreach ($top as $entry) {
+            $chunk = $chunks->get($entry['id']);
+
+            if ($chunk === null) {
+                continue;
+            }
+
+            $results[] = new RetrievedChunk($chunk, $chunk->document, $entry['score']);
+        }
+
+        return $results;
     }
 }

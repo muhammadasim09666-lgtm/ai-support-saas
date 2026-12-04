@@ -10,8 +10,8 @@ import { FormEventHandler } from 'react';
  * Inertia useForm, so validation errors come back inline and the
  * upload shows progress while the file is sent.
  *
- * Accepted files (Day 9): .txt, .md, .pdf up to 10 MB. Day 10 owns
- * the stricter validation and storage-path review.
+ * Accepted files: .txt/.md up to 2 MB, .pdf up to 10 MB
+ * (Day 10 per-type limits — the hint below states the same).
  */
 export default function DocumentUploadForm() {
     const { data, setData, post, processing, errors, reset, progress } =
@@ -65,17 +65,14 @@ export default function DocumentUploadForm() {
                         // Prefill the title from the file name when the
                         // user has not typed one yet.
                         if (file && !data.title) {
-                            setData(
-                                'title',
-                                file.name.replace(/\.[^.]+$/, ''),
-                            );
+                            setData('title', file.name.replace(/\.[^.]+$/, ''));
                         }
                     }}
                     required
                 />
 
                 <p className="mt-1 text-xs text-gray-500">
-                    .txt, .md or .pdf, up to 10 MB. Uploaded documents
+                    .txt or .md up to 2 MB, .pdf up to 10 MB. Uploaded documents
                     start as pending and are processed automatically.
                 </p>
 

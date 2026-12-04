@@ -1,10 +1,13 @@
-import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import DashboardSkeleton from '@/Components/DashboardSkeleton';
+import GettingStarted, {
+    type OnboardingState,
+} from '@/Components/GettingStarted';
 import PageHeader from '@/Components/PageHeader';
 import RecentConversations, {
     type RecentConversation,
 } from '@/Components/RecentConversations';
 import StatCard from '@/Components/StatCard';
+import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, router, usePage } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
@@ -18,9 +21,11 @@ interface DashboardStats {
 export default function Dashboard({
     stats,
     recent_conversations,
+    onboarding,
 }: {
     stats: DashboardStats;
     recent_conversations: RecentConversation[];
+    onboarding: OnboardingState;
 }) {
     // Loading state: show the skeleton while Inertia is navigating
     // to another page (Inertia 2 router events).
@@ -50,9 +55,13 @@ export default function Dashboard({
                 <div className="py-12">
                     <div className="mx-auto max-w-7xl sm:px-6 lg:px-8">
                         <p className="mb-6 text-sm text-gray-600">
-                            Welcome back, {auth.user.name}. Here is your
-                            support overview.
+                            Welcome back, {auth.user.name}. Here is your support
+                            overview.
                         </p>
+
+                        {/* Day 38 — first-run onboarding. Renders
+                        nothing once a document is ready. */}
+                        <GettingStarted onboarding={onboarding} />
 
                         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                             <StatCard

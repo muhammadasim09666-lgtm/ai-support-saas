@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 
 class Document extends Model
 {
@@ -20,6 +21,7 @@ class Document extends Model
         'storage_path',
         'mime_type',
         'size_bytes',
+        'content_hash',
         'status',
         'failure_reason',
         'extracted_text',
@@ -29,10 +31,12 @@ class Document extends Model
      * Day 10 — status lifecycle contract for Day 11's processing
      * job. A document is created `pending`; the job moves it
      * pending → processing → ready, or to `failed` from pending or
-     * processing. There is no way back: ready/failed are terminal,
-     * and processing can never return to pending. `status` stays a
-     * plain string (no DB enum — SQLite has none); the transitions
-     * are enforced here, in code, not in validation.
+     * processing. Day 34 adds the one way back: a `failed` document
+     * can be retried to `pending` (see retryProcessing()), which is
+     * the only transition out of a terminal state — `ready` stays
+     * terminal. `status` stays a plain string (no DB enum — SQLite
+     * has none); the transitions are enforced here, in code, not in
+     * validation.
      */
     public const STATUSES = ['pending', 'processing', 'ready', 'failed'];
 
@@ -41,7 +45,7 @@ class Document extends Model
         'pending' => ['processing', 'failed'],
         'processing' => ['ready', 'failed'],
         'ready' => [],
-        'failed' => [],
+        'failed' => ['pending'],
     ];
 
     public function canTransitionTo(string $status): bool
@@ -93,6 +97,33 @@ class Document extends Model
         }
 
         $this->update(['status' => 'failed', 'failure_reason' => $reason]);
+    }
+
+    /**
+     * Day 34 — reset a failed document for another processing
+     * attempt. Only a `failed` document can be retried; anything
+     * else throws. Stale chunks from the failed attempt are deleted
+     * first, so no chunk from a failed run can survive into the
+     * retry (the processing service deletes chunks again inside
+     * its own transaction, but the retry must start clean even if
+     * a previous attempt left rows behind). The failure reason is
+     * cleared at the same time, so a retried document does not
+     * keep explaining an old failure. The caller dispatches
+     * ProcessDocument after this returns.
+     */
+    public function retryProcessing(): void
+    {
+        if ($this->status !== 'failed') {
+            throw new \InvalidArgumentException(
+                "Only a failed document can be retried (current status: {$this->status})."
+            );
+        }
+
+        DB::transaction(function () {
+            $this->chunks()->delete();
+            $this->transitionTo('pending');
+            $this->update(['failure_reason' => null]);
+        });
     }
 
     public function organization(): BelongsTo

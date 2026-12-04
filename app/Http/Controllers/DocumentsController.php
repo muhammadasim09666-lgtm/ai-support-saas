@@ -43,6 +43,7 @@ class DocumentsController extends Controller
 
         $documents = Document::forOrganization($organization)
             ->with('user:id,name')
+            ->withCount('chunks')
             ->latest()
             ->paginate(10)
             ->through(fn (Document $document) => [
@@ -57,6 +58,10 @@ class DocumentsController extends Controller
                 'failure_reason' => $document->failure_reason,
                 'mime_type' => $document->mime_type,
                 'size_bytes' => $document->size_bytes,
+                // Day 41 — chunk count is part of the knowledge
+                // base's metadata: how much of the document the
+                // AI can actually search.
+                'chunks_count' => $document->chunks_count,
                 'uploaded_by' => $document->user?->name,
                 'created_at' => $document->created_at->toDateTimeString(),
             ]);
@@ -94,6 +99,30 @@ class DocumentsController extends Controller
         $validated = $request->validated();
         $file = $request->file('file');
 
+        // Day 34 — duplicate handling, by CONTENT hash (SHA-256 of
+        // the bytes, not the filename): the same file under another
+        // name is still a duplicate, and the same content in another
+        // organization is not. A duplicate is rejected with a
+        // validation error on the file field, so the upload form
+        // shows it inline — and no second stored copy is created.
+        // Rows created before Day 34 have a null hash and never
+        // match, so they can still be re-uploaded once.
+        $contentHash = hash_file('sha256', $file->getRealPath());
+
+        if ($contentHash === false) {
+            throw new \RuntimeException('Could not read the uploaded file.');
+        }
+
+        $duplicate = Document::forOrganization($organization)
+            ->where('content_hash', $contentHash)
+            ->exists();
+
+        if ($duplicate) {
+            return back()->withErrors([
+                'file' => 'This exact file has already been uploaded to this organization.',
+            ]);
+        }
+
         $extension = strtolower($file->getClientOriginalExtension());
         $storedName = Str::uuid()->toString().'.'.$extension;
         $directory = "documents/{$organization->id}";
@@ -116,6 +145,7 @@ class DocumentsController extends Controller
                 'storage_path' => $path,
                 'mime_type' => $file->getMimeType(),
                 'size_bytes' => $file->getSize(),
+                'content_hash' => $contentHash,
                 'status' => 'pending',
             ]));
         } catch (\Throwable $e) {
@@ -151,14 +181,52 @@ class DocumentsController extends Controller
                 'mime_type' => $document->mime_type,
                 'size_bytes' => $document->size_bytes,
                 'organization' => $document->organization->name,
+                // Day 41 — chunk count, same metadata as the list.
+                'chunks_count' => $document->chunks()->count(),
                 'created_at' => $document->created_at->toDateTimeString(),
             ],
         ]);
     }
 
     /**
+     * Day 34 — retry a failed document. Owner/admin only (the
+     * DocumentPolicy `update` rule, same as delete) and org-scoped
+     * like every other document action. Only a `failed` document
+     * can be retried — anything else is a 422, since the button
+     * only renders for failed rows and anything else reaching here
+     * is a forged request. retryProcessing() clears the old
+     * failure reason and deletes stale chunks, then the job is
+     * dispatched exactly as a fresh upload would dispatch it.
+     */
+    public function retry(Request $request, Document $document): RedirectResponse
+    {
+        OrganizationContext::resolveForUser($request->user(), $document->organization);
+
+        Gate::authorize('update', $document);
+
+        if ($document->status !== 'failed') {
+            abort(422, "Only a failed document can be retried (this one is {$document->status}).");
+        }
+
+        $document->retryProcessing();
+
+        ProcessDocument::dispatch($document);
+
+        return redirect()->route('documents')->with('success', 'Document queued for processing again.');
+    }
+
+    /**
      * Delete a document and its stored file. Admin/owner only —
      * enforced by DocumentPolicy; plain members get 403.
+     *
+     * Day 41 — the cleanup is explicit, not left to the database
+     * cascade alone: chunks are deleted in the same transaction
+     * as the document row, so no chunk can survive a delete even
+     * if foreign-key enforcement is ever off, and the stored file
+     * is deleted only after the row is gone — a failed delete
+     * never leaves a row pointing at a missing file. A job that
+     * was already running for this document exits quietly
+     * (ProcessDocument no-ops when fresh() returns null).
      */
     public function destroy(Request $request, Document $document): RedirectResponse
     {
@@ -166,9 +234,12 @@ class DocumentsController extends Controller
 
         Gate::authorize('delete', $document);
 
-        Storage::disk('local')->delete($document->storage_path);
+        DB::transaction(function () use ($document) {
+            $document->chunks()->delete();
+            $document->delete();
+        });
 
-        $document->delete();
+        Storage::disk('local')->delete($document->storage_path);
 
         return redirect()->route('documents')->with('success', 'Document deleted.');
     }

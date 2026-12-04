@@ -37,6 +37,13 @@ use Illuminate\Support\Facades\Storage;
  */
 class DocumentProcessingService
 {
+    /**
+     * Day 48 — texts per embedMany call. OpenAI rejects more
+     * than 2,048 inputs per /embeddings request; 100 keeps every
+     * batch small and inside the embed timeout.
+     */
+    private const EMBED_BATCH_SIZE = 100;
+
     public function __construct(
         protected DocumentTextExtractor $extractor,
         protected DocumentChunker $chunker,
@@ -58,7 +65,12 @@ class DocumentProcessingService
     {
         $this->verifyStoredFile($document);
 
-        $extractedText = $this->extractor->extract($document);
+        // Day 35 — the text plus its structure (PDF page starts,
+        // Markdown section headings) so each chunk can carry its
+        // page/section in metadata. The text is exactly what
+        // extract() returns; chunk char offsets line up with it.
+        $structure = $this->extractor->extractWithStructure($document);
+        $extractedText = $structure['text'];
 
         $document->update(['extracted_text' => $extractedText]);
 
@@ -91,7 +103,7 @@ class DocumentProcessingService
         $allChunksReported = true;
         $totalChunkChars = 0;
 
-        DB::transaction(function () use ($document, $chunks, &$reportedInputTokens, &$allChunksReported, &$totalChunkChars) {
+        DB::transaction(function () use ($document, $chunks, $structure, &$reportedInputTokens, &$allChunksReported, &$totalChunkChars) {
             // Idempotent under job retries: a retry after a partial
             // insert must not hit the unique (document_id,
             // chunk_index) constraint or duplicate rows, so the
@@ -99,17 +111,75 @@ class DocumentProcessingService
             // written — in the same transaction as the ready move.
             $document->chunks()->delete();
 
+            // Day 48 — batched provider calls for the whole
+            // document. embed() per chunk meant one HTTP call per
+            // chunk for OpenAI/Ollama (23 calls for a 23-chunk
+            // document, measured); embedMany sends many chunk texts
+            // in a single request. The batch is capped at 100:
+            // OpenAI's /embeddings endpoint rejects more than
+            // 2,048 inputs per request, and a small batch stays
+            // inside the 30 s embed timeout for a large document
+            // (a 2 MB text is ~2,500 chunks — one giant call
+            // would risk both limits). The mock is local, so its
+            // cost is unchanged — the win is entirely on real
+            // providers.
+            $texts = [];
+
             foreach ($chunks as $index => $chunk) {
-                $stored = $document->chunks()->create([
-                    'chunk_index' => $index,
-                    'content' => $chunk['content'],
-                    'metadata' => [
-                        'char_start' => $chunk['char_start'],
-                        'char_end' => $chunk['char_end'],
-                        'length' => $chunk['length'],
-                        'word_count' => $chunk['word_count'],
-                    ],
-                ]);
+                $texts[$index] = $chunk['content'];
+            }
+
+            $vectors = [];
+
+            foreach (array_chunk($texts, self::EMBED_BATCH_SIZE, true) as $batch) {
+                foreach ($this->embeddings->embedMany($batch) as $index => $vector) {
+                    $vectors[$index] = $vector;
+                }
+
+                // Day 21 — each batched call reports usage for its
+                // own request (or nothing, for the mock); sum the
+                // batches, and any batch that reports nothing makes
+                // the whole row estimated.
+                $batchUsage = $this->embeddings->lastUsage();
+
+                if ($batchUsage !== null) {
+                    $reportedInputTokens += $batchUsage->inputTokens;
+                } else {
+                    $allChunksReported = false;
+                }
+            }
+
+            if (count($vectors) !== count($chunks)) {
+                throw new \RuntimeException(
+                    'Embedding returned '.count($vectors).' vectors for '.count($chunks)." chunks of document {$document->id}."
+                );
+            }
+
+            foreach ($chunks as $index => $chunk) {
+                // Day 35 — page/section for this chunk, from its
+                // char offset into the extracted text. Keys are
+                // stored only when the source actually has them:
+                // a txt file has neither, a one-page PDF has no
+                // page, a chunk before the first heading has no
+                // section. Nothing is ever guessed.
+                $metadata = [
+                    'char_start' => $chunk['char_start'],
+                    'char_end' => $chunk['char_end'],
+                    'length' => $chunk['length'],
+                    'word_count' => $chunk['word_count'],
+                ];
+
+                $page = $this->pageForOffset($structure['pages'], $chunk['char_start']);
+
+                if ($page !== null) {
+                    $metadata['page'] = $page;
+                }
+
+                $section = $this->sectionForOffset($structure['sections'], $chunk['char_start']);
+
+                if ($section !== null) {
+                    $metadata['section'] = $section;
+                }
 
                 // Day 14: embed every chunk. The mock cannot fail
                 // on normal text, so a missing/empty vector here
@@ -119,21 +189,7 @@ class DocumentProcessingService
                 // the chunk's metadata so a later model change is
                 // detectable and old vectors are never silently
                 // mixed with new ones.
-                $vector = $this->embeddings->embed($stored->content);
-
-                // Day 21 — capture this chunk's reported usage
-                // right after the call; the next embed overwrites
-                // the slot. Null means the provider reported
-                // nothing for this chunk (the mock always does).
-                $chunkUsage = $this->embeddings->lastUsage();
-
-                if ($chunkUsage !== null) {
-                    $reportedInputTokens += $chunkUsage->inputTokens;
-                } else {
-                    $allChunksReported = false;
-                }
-
-                $totalChunkChars += mb_strlen($chunk['content']);
+                $vector = $vectors[$index] ?? [];
 
                 if ($vector === [] || count($vector) !== $this->embeddings->dimensions()) {
                     throw new \RuntimeException(
@@ -141,13 +197,22 @@ class DocumentProcessingService
                     );
                 }
 
-                $stored->update([
+                // Day 48 — one write per chunk: the embedding is
+                // computed before the insert (above), so the row
+                // is created complete. The old code created the
+                // row, embedded, then updated it — 930 writes for
+                // a 465-chunk document, measured.
+                $metadata['embedding_model'] = $this->embeddings->model();
+                $metadata['embedding_dimensions'] = $this->embeddings->dimensions();
+
+                $document->chunks()->create([
+                    'chunk_index' => $index,
+                    'content' => $chunk['content'],
+                    'metadata' => $metadata,
                     'embedding' => $vector,
-                    'metadata' => array_merge($stored->metadata, [
-                        'embedding_model' => $this->embeddings->model(),
-                        'embedding_dimensions' => $this->embeddings->dimensions(),
-                    ]),
                 ]);
+
+                $totalChunkChars += mb_strlen($chunk['content']);
             }
 
             $document->markReady();
@@ -185,6 +250,54 @@ class DocumentProcessingService
             'embedding_model' => $this->embeddings->model(),
             'embedding_dimensions' => $this->embeddings->dimensions(),
         ]);
+    }
+
+    /**
+     * Day 35 — the page a chunk starting at $charOffset belongs
+     * to. $pageStarts are the char offsets where each page
+     * begins (page 1 starts at 0); the page is how many starts
+     * are at or before the offset. A single-page document has
+     * nothing to disambiguate, so it reports no page at all —
+     * never a "p. 1" that adds nothing.
+     */
+    protected function pageForOffset(array $pageStarts, int $charOffset): ?int
+    {
+        if (count($pageStarts) <= 1) {
+            return null;
+        }
+
+        $page = 0;
+
+        foreach ($pageStarts as $start) {
+            if ($start <= $charOffset) {
+                $page++;
+            } else {
+                break;
+            }
+        }
+
+        return $page > 0 ? $page : null;
+    }
+
+    /**
+     * Day 35 — the Markdown heading covering a chunk starting
+     * at $charOffset: the last heading whose text starts at or
+     * before the offset. A chunk before the first heading has
+     * no section.
+     */
+    protected function sectionForOffset(array $sections, int $charOffset): ?string
+    {
+        $section = null;
+
+        foreach ($sections as $entry) {
+            if ($entry['offset'] <= $charOffset) {
+                $section = $entry['heading'];
+            } else {
+                break;
+            }
+        }
+
+        return $section;
     }
 
     /**

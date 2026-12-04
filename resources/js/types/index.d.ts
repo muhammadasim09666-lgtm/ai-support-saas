@@ -11,6 +11,9 @@ export interface Organization {
     name: string;
     slug: string;
     role: string | null;
+    // Day 50 — true when the current organization is the
+    // synthetic demo org; the layout shows a "Demo data" banner.
+    is_demo: boolean;
 }
 
 // Day 19: chat types shared by the Conversations pages.
@@ -20,6 +23,11 @@ export interface ChatSource {
     chunk_index: number;
     chunk_id: number;
     score: number;
+    // Day 35 — page (PDF) / section (Markdown heading) when the
+    // chunk has them. Optional: sources persisted before Day 35
+    // carry neither key, so the UI must treat them as absent.
+    page?: number | null;
+    section?: string | null;
 }
 
 export interface ConversationMessage {

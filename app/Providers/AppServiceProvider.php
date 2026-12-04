@@ -27,6 +27,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Vite;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Support\Str;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -150,5 +151,34 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('conversations', fn (Request $request) => Limit::perMinute(
             (int) config('rate_limits.conversations_per_minute', 10),
         )->by($request->user()?->id ?? $request->ip()));
+
+        // Day 46 — guest auth endpoints that do real work
+        // (registration creates a user + organization + sends a
+        // verification email; password reset creates a token +
+        // sends email). Each returns TWO limits: a per-email
+        // bucket (the real brake — an attacker rotating IPs or
+        // X-Forwarded-For still hits it) and a per-IP bucket
+        // (stops naive bulk requests from one source). The
+        // throttle middleware enforces the most restrictive one
+        // hit. The email is lowercased for a stable key; an
+        // empty email keys one shared bucket, which only
+        // ever holds invalid requests.
+        RateLimiter::for('register', fn (Request $request) => [
+            Limit::perMinute(
+                (int) config('rate_limits.register_per_minute', 5),
+            )->by('register:email:'.Str::lower((string) $request->input('email', ''))),
+            Limit::perMinute(
+                (int) config('rate_limits.register_per_minute_per_ip', 10),
+            )->by('register:ip:'.$request->ip()),
+        ]);
+
+        RateLimiter::for('password-reset', fn (Request $request) => [
+            Limit::perMinute(
+                (int) config('rate_limits.password_reset_per_minute', 5),
+            )->by('password-reset:email:'.Str::lower((string) $request->input('email', ''))),
+            Limit::perMinute(
+                (int) config('rate_limits.password_reset_per_minute_per_ip', 10),
+            )->by('password-reset:ip:'.$request->ip()),
+        ]);
     }
 }

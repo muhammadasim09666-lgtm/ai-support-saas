@@ -84,6 +84,11 @@ class RagService
      *   [1] Refund policy (chunk #0, score 0.87)
      *   <chunk content verbatim>
      *
+     * Day 35 — when the chunk carries a page and/or section,
+     * the header carries it too: "[1] Guide (p. 2, § Shipping,
+     * chunk #0, score 0.87)". Details that do not exist are
+     * omitted, never invented.
+     *
      * The [n] markers are the citation numbers the answer uses.
      * Length cap: config ai.rag.max_context_chars (default
      * 8000). Whole chunks only — if the next chunk would exceed
@@ -175,13 +180,7 @@ class RagService
         $text = $this->generateAnswer($question, $context, $grounding);
 
         $sources = array_map(
-            fn (RetrievedChunk $retrieved) => new RagSource(
-                documentId: $retrieved->document->id,
-                documentTitle: $retrieved->document->title,
-                chunkIndex: $retrieved->chunk->chunk_index,
-                chunkId: $retrieved->chunk->id,
-                score: $retrieved->score,
-            ),
+            fn (RetrievedChunk $retrieved) => $this->sourceFor($retrieved),
             $this->chunksWithinContextLimit($grounding),
         );
 
@@ -226,13 +225,7 @@ class RagService
         $context = $this->buildContext($grounding);
 
         $sources = array_map(
-            fn (RetrievedChunk $retrieved) => new RagSource(
-                documentId: $retrieved->document->id,
-                documentTitle: $retrieved->document->title,
-                chunkIndex: $retrieved->chunk->chunk_index,
-                chunkId: $retrieved->chunk->id,
-                score: $retrieved->score,
-            ),
+            fn (RetrievedChunk $retrieved) => $this->sourceFor($retrieved),
             $this->chunksWithinContextLimit($grounding),
         );
 
@@ -251,6 +244,28 @@ class RagService
     protected function singleChunkStream(string $text): iterable
     {
         yield $text;
+    }
+
+    /**
+     * Day 35 — one retrieved chunk as a RagSource, carrying
+     * the page/section the chunk's metadata recorded at
+     * processing time (null when the source has none — never
+     * guessed). Used by both answer() and streamAnswer() so
+     * the two paths can never disagree about sources.
+     */
+    protected function sourceFor(RetrievedChunk $retrieved): RagSource
+    {
+        $metadata = $retrieved->chunk->metadata ?? [];
+
+        return new RagSource(
+            documentId: $retrieved->document->id,
+            documentTitle: $retrieved->document->title,
+            chunkIndex: $retrieved->chunk->chunk_index,
+            chunkId: $retrieved->chunk->id,
+            score: $retrieved->score,
+            page: isset($metadata['page']) ? (int) $metadata['page'] : null,
+            section: $metadata['section'] ?? null,
+        );
     }
 
     /**
@@ -287,6 +302,27 @@ class RagService
     {
         $score = number_format($retrieved->score, 2);
 
-        return "[{$number}] {$retrieved->document->title} (chunk #{$retrieved->chunk->chunk_index}, score {$score})\n{$retrieved->chunk->content}";
+        // Day 35 — the location detail travels in the header so
+        // a real LLM can cite it and the mock can still parse
+        // the block: the detail sits BEFORE "chunk #", and the
+        // header still ends "(chunk #N, score X.XX)", which is
+        // what MockChatClient splits on. Absent details are
+        // omitted, never faked — "[1] Guide (chunk #0, score
+        // 0.87)" stays the shape for a sourceless chunk.
+        $metadata = $retrieved->chunk->metadata ?? [];
+        $details = [];
+
+        if (isset($metadata['page'])) {
+            $details[] = "p. {$metadata['page']}";
+        }
+
+        if (! empty($metadata['section'])) {
+            $details[] = "§ {$metadata['section']}";
+        }
+
+        $details[] = "chunk #{$retrieved->chunk->chunk_index}";
+        $details[] = "score {$score}";
+
+        return "[{$number}] {$retrieved->document->title} (".implode(', ', $details).")\n{$retrieved->chunk->content}";
     }
 }

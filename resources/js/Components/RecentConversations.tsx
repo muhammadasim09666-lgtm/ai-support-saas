@@ -1,3 +1,4 @@
+import { formatDateTime } from '@/utils/format';
 import { Link } from '@inertiajs/react';
 
 export interface RecentConversation {
@@ -53,7 +54,7 @@ export default function RecentConversations({
                                     {conversation.title}
                                 </span>
                                 <span className="text-sm text-gray-500">
-                                    {conversation.created_at}
+                                    {formatDateTime(conversation.created_at)}
                                 </span>
                             </li>
                         ))}

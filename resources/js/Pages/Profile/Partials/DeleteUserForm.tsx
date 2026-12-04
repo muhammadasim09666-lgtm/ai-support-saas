@@ -4,6 +4,7 @@ import InputLabel from '@/Components/InputLabel';
 import Modal from '@/Components/Modal';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
+import { DialogTitle } from '@headlessui/react';
 import { useForm } from '@inertiajs/react';
 import { FormEventHandler, useRef, useState } from 'react';
 
@@ -70,9 +71,12 @@ export default function DeleteUserForm({
 
             <Modal show={confirmingUserDeletion} onClose={closeModal}>
                 <form onSubmit={deleteUser} className="p-6">
-                    <h2 className="text-lg font-medium text-gray-900">
+                    <DialogTitle
+                        as="h2"
+                        className="text-lg font-medium text-gray-900"
+                    >
                         Are you sure you want to delete your account?
-                    </h2>
+                    </DialogTitle>
 
                     <p className="mt-1 text-sm text-gray-600">
                         Once your account is deleted, all of its resources and

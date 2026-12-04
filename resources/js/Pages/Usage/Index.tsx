@@ -1,8 +1,13 @@
-import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import PageHeader from '@/Components/PageHeader';
 import Placeholder from '@/Components/Placeholder';
 import StatCard from '@/Components/StatCard';
-import { formatNumber, formatUsd } from '@/utils/format';
+import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
+import {
+    formatDateTime,
+    formatNumber,
+    formatUsd,
+    formatUsdApprox,
+} from '@/utils/format';
 import { Head, Link } from '@inertiajs/react';
 
 interface Totals {
@@ -11,6 +16,10 @@ interface Totals {
     output_tokens: number;
     total_tokens: number;
     estimated_cost: string;
+    // Day 42 — how many rows in this aggregate the provider did
+    // not report token counts for; any cost containing them is
+    // approximate and renders with "~".
+    estimated_requests: number;
 }
 
 interface DayUsage extends Totals {
@@ -54,6 +63,7 @@ export default function UsageIndex({
     period,
     totals,
     estimated_rows,
+    has_any_usage,
     by_day,
     by_model,
     by_provider,
@@ -64,6 +74,7 @@ export default function UsageIndex({
     period: string;
     totals: Totals;
     estimated_rows: number;
+    has_any_usage: boolean;
     by_day: DayUsage[];
     by_model: ModelUsage[];
     by_provider: ProviderUsage[];
@@ -71,11 +82,22 @@ export default function UsageIndex({
     recent: RecentRow[];
 }) {
     const maxDayTokens = Math.max(0, ...by_day.map((day) => day.total_tokens));
+    // Day 42 — one place that decides how a cost renders: exact
+    // when every row in the aggregate was provider-reported,
+    // approximate ("~", 2 significant figures) when any row was
+    // estimated from character counts.
+    const costFor = (row: Totals): string =>
+        row.estimated_requests > 0
+            ? formatUsdApprox(row.estimated_cost)
+            : formatUsd(row.estimated_cost);
 
     return (
         <AuthenticatedLayout
             header={
-                <PageHeader title="Usage" subtitle={organization_name || undefined} />
+                <PageHeader
+                    title="Usage"
+                    subtitle={organization_name || undefined}
+                />
             }
         >
             <Head title="Usage" />
@@ -103,10 +125,16 @@ export default function UsageIndex({
                         ))}
                     </div>
 
-                    {totals.requests === 0 ? (
+                    {totals.requests === 0 && !has_any_usage ? (
                         <Placeholder
                             title="No AI usage yet"
                             description="Total requests, tokens, and estimated AI cost will be tracked here, broken down by day and by model, once this organization makes its first AI request."
+                            dayLabel="No usage recorded in this period"
+                        />
+                    ) : totals.requests === 0 ? (
+                        <Placeholder
+                            title="No usage in this period"
+                            description="This organization has AI usage outside the selected period — try Last 30 days or All time."
                             dayLabel="No usage recorded in this period"
                         />
                     ) : (
@@ -124,18 +152,24 @@ export default function UsageIndex({
                                 />
                                 <StatCard
                                     label="Estimated cost"
-                                    value={formatUsd(totals.estimated_cost)}
-                                    hint="Priced from the configured per-model rates"
+                                    value={costFor(totals)}
+                                    hint={
+                                        estimated_rows > 0
+                                            ? `Includes ${formatNumber(estimated_rows)} estimated ${estimated_rows === 1 ? 'row' : 'rows'} — cost is approximate`
+                                            : 'Priced from per-model rates (snapshot Dec 3, 2026)'
+                                    }
                                 />
                             </div>
 
                             {estimated_rows > 0 && (
                                 <p className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800">
                                     Includes {formatNumber(estimated_rows)}{' '}
-                                    estimated {estimated_rows === 1 ? 'row' : 'rows'} — the
-                                    provider did not report token counts for{' '}
-                                    {estimated_rows === 1 ? 'it' : 'them'}, so tokens were
-                                    estimated from character counts.
+                                    estimated{' '}
+                                    {estimated_rows === 1 ? 'row' : 'rows'} —
+                                    the provider did not report token counts for{' '}
+                                    {estimated_rows === 1 ? 'it' : 'them'}, so
+                                    tokens were estimated from character counts
+                                    and the cost is approximate.
                                 </p>
                             )}
 
@@ -172,10 +206,11 @@ export default function UsageIndex({
                                                 {formatNumber(day.requests)} req
                                             </span>
                                             <span className="w-24 shrink-0 text-right text-gray-600">
-                                                {formatNumber(day.total_tokens)} tok
+                                                {formatNumber(day.total_tokens)}{' '}
+                                                tok
                                             </span>
                                             <span className="w-20 shrink-0 text-right text-gray-900">
-                                                {formatUsd(day.estimated_cost)}
+                                                {costFor(day)}
                                             </span>
                                         </li>
                                     ))}
@@ -195,26 +230,44 @@ export default function UsageIndex({
                                     <table className="min-w-full divide-y divide-gray-200 text-sm">
                                         <thead className="bg-gray-50">
                                             <tr>
-                                                <th scope="col" className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
+                                                <th
+                                                    scope="col"
+                                                    className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500"
+                                                >
                                                     Provider
                                                 </th>
-                                                <th scope="col" className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
+                                                <th
+                                                    scope="col"
+                                                    className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500"
+                                                >
                                                     Model
                                                 </th>
-                                                <th scope="col" className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wider text-gray-500">
+                                                <th
+                                                    scope="col"
+                                                    className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wider text-gray-500"
+                                                >
                                                     Requests
                                                 </th>
-                                                <th scope="col" className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wider text-gray-500">
+                                                <th
+                                                    scope="col"
+                                                    className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wider text-gray-500"
+                                                >
                                                     Tokens
                                                 </th>
-                                                <th scope="col" className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wider text-gray-500">
+                                                <th
+                                                    scope="col"
+                                                    className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wider text-gray-500"
+                                                >
                                                     Est. cost
                                                 </th>
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-gray-200">
                                             {by_model.map((row) => (
-                                                <tr key={`${row.provider}/${row.model}`} className="hover:bg-gray-50">
+                                                <tr
+                                                    key={`${row.provider}/${row.model}`}
+                                                    className="hover:bg-gray-50"
+                                                >
                                                     <td className="px-6 py-3 text-gray-900">
                                                         {row.provider}
                                                     </td>
@@ -222,13 +275,17 @@ export default function UsageIndex({
                                                         {row.model}
                                                     </td>
                                                     <td className="px-6 py-3 text-right text-gray-600">
-                                                        {formatNumber(row.requests)}
+                                                        {formatNumber(
+                                                            row.requests,
+                                                        )}
                                                     </td>
                                                     <td className="px-6 py-3 text-right text-gray-600">
-                                                        {formatNumber(row.total_tokens)}
+                                                        {formatNumber(
+                                                            row.total_tokens,
+                                                        )}
                                                     </td>
                                                     <td className="px-6 py-3 text-right text-gray-900">
-                                                        {formatUsd(row.estimated_cost)}
+                                                        {costFor(row)}
                                                     </td>
                                                 </tr>
                                             ))}
@@ -254,9 +311,12 @@ export default function UsageIndex({
                                                     {row.provider}
                                                 </span>
                                                 <span className="text-gray-600">
-                                                    {formatNumber(row.requests)} req ·{' '}
-                                                    {formatNumber(row.total_tokens)} tok ·{' '}
-                                                    {formatUsd(row.estimated_cost)}
+                                                    {formatNumber(row.requests)}{' '}
+                                                    req ·{' '}
+                                                    {formatNumber(
+                                                        row.total_tokens,
+                                                    )}{' '}
+                                                    tok · {costFor(row)}
                                                 </span>
                                             </li>
                                         ))}
@@ -278,9 +338,12 @@ export default function UsageIndex({
                                                     {row.request_type}
                                                 </span>
                                                 <span className="text-gray-600">
-                                                    {formatNumber(row.requests)} req ·{' '}
-                                                    {formatNumber(row.total_tokens)} tok ·{' '}
-                                                    {formatUsd(row.estimated_cost)}
+                                                    {formatNumber(row.requests)}{' '}
+                                                    req ·{' '}
+                                                    {formatNumber(
+                                                        row.total_tokens,
+                                                    )}{' '}
+                                                    tok · {costFor(row)}
                                                 </span>
                                             </li>
                                         ))}
@@ -301,38 +364,68 @@ export default function UsageIndex({
                                     <table className="min-w-full divide-y divide-gray-200 text-sm">
                                         <thead className="bg-gray-50">
                                             <tr>
-                                                <th scope="col" className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
+                                                <th
+                                                    scope="col"
+                                                    className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500"
+                                                >
                                                     Provider
                                                 </th>
-                                                <th scope="col" className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
+                                                <th
+                                                    scope="col"
+                                                    className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500"
+                                                >
                                                     Model
                                                 </th>
-                                                <th scope="col" className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
+                                                <th
+                                                    scope="col"
+                                                    className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500"
+                                                >
                                                     Type
                                                 </th>
-                                                <th scope="col" className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wider text-gray-500">
+                                                <th
+                                                    scope="col"
+                                                    className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wider text-gray-500"
+                                                >
                                                     In
                                                 </th>
-                                                <th scope="col" className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wider text-gray-500">
+                                                <th
+                                                    scope="col"
+                                                    className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wider text-gray-500"
+                                                >
                                                     Out
                                                 </th>
-                                                <th scope="col" className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wider text-gray-500">
+                                                <th
+                                                    scope="col"
+                                                    className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wider text-gray-500"
+                                                >
                                                     Total
                                                 </th>
-                                                <th scope="col" className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wider text-gray-500">
+                                                <th
+                                                    scope="col"
+                                                    className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wider text-gray-500"
+                                                >
                                                     Cost
                                                 </th>
-                                                <th scope="col" className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
+                                                <th
+                                                    scope="col"
+                                                    className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500"
+                                                >
                                                     Tokens
                                                 </th>
-                                                <th scope="col" className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
+                                                <th
+                                                    scope="col"
+                                                    className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500"
+                                                >
                                                     When
                                                 </th>
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-gray-200">
                                             {recent.map((row) => (
-                                                <tr key={row.id} className="hover:bg-gray-50">
+                                                <tr
+                                                    key={row.id}
+                                                    className="hover:bg-gray-50"
+                                                >
                                                     <td className="px-6 py-3 text-gray-900">
                                                         {row.provider}
                                                     </td>
@@ -343,16 +436,28 @@ export default function UsageIndex({
                                                         {row.request_type}
                                                     </td>
                                                     <td className="px-6 py-3 text-right text-gray-600">
-                                                        {formatNumber(row.input_tokens)}
+                                                        {formatNumber(
+                                                            row.input_tokens,
+                                                        )}
                                                     </td>
                                                     <td className="px-6 py-3 text-right text-gray-600">
-                                                        {formatNumber(row.output_tokens)}
+                                                        {formatNumber(
+                                                            row.output_tokens,
+                                                        )}
                                                     </td>
                                                     <td className="px-6 py-3 text-right text-gray-600">
-                                                        {formatNumber(row.total_tokens)}
+                                                        {formatNumber(
+                                                            row.total_tokens,
+                                                        )}
                                                     </td>
                                                     <td className="px-6 py-3 text-right text-gray-900">
-                                                        {formatUsd(row.estimated_cost)}
+                                                        {row.is_estimated
+                                                            ? formatUsdApprox(
+                                                                  row.estimated_cost,
+                                                              )
+                                                            : formatUsd(
+                                                                  row.estimated_cost,
+                                                              )}
                                                     </td>
                                                     <td className="px-6 py-3">
                                                         <span
@@ -368,7 +473,9 @@ export default function UsageIndex({
                                                         </span>
                                                     </td>
                                                     <td className="whitespace-nowrap px-6 py-3 text-gray-600">
-                                                        {row.created_at}
+                                                        {formatDateTime(
+                                                            row.created_at,
+                                                        )}
                                                     </td>
                                                 </tr>
                                             ))}
@@ -376,6 +483,13 @@ export default function UsageIndex({
                                     </table>
                                 </div>
                             </div>
+
+                            <p className="text-xs text-gray-500">
+                                Costs are priced from per-model rates (snapshot
+                                Dec 3, 2026). Amounts marked ~ are approximate:
+                                they include requests where the provider did not
+                                report token counts.
+                            </p>
                         </>
                     )}
                 </div>

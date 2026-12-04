@@ -1,9 +1,7 @@
-import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import PageHeader from '@/Components/PageHeader';
-import {
-    ChatSource,
-    ConversationMessage,
-} from '@/types';
+import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
+import { ChatSource, ConversationMessage } from '@/types';
+import { formatDateTime } from '@/utils/format';
 import { Head, Link } from '@inertiajs/react';
 import { isAxiosError } from 'axios';
 import { useEffect, useRef, useState } from 'react';
@@ -14,6 +12,9 @@ interface ConversationDetail {
     id: number;
     title: string;
     messages_count: number;
+    // Day 40 — true when older messages exist beyond the 100
+    // shown on this page.
+    messages_truncated: boolean;
     organization: string;
     created_at: string;
     messages: ConversationMessage[];
@@ -44,11 +45,18 @@ interface StreamDoneEvent {
     user_message: ConversationMessage;
     assistant_message: ConversationMessage;
     sources: ChatSource[];
+    // Day 40 — the conversation with its (possibly new)
+    // auto-title, so the header updates without a reload.
+    conversation: { id: number; title: string | null };
 }
 
 interface StreamErrorEvent {
     type: 'error';
     message: string;
+    // Day 39 — the saved question, so the client can retry it
+    // through the retry endpoint instead of re-posting the text
+    // and duplicating it.
+    user_message?: ConversationMessage;
 }
 
 type StreamEvent = StreamDeltaEvent | StreamDoneEvent | StreamErrorEvent;
@@ -77,12 +85,16 @@ function SourcesList({ sources }: { sources: ChatSource[] }) {
             <p className="text-xs font-medium text-gray-500">Sources</p>
             <ul className="mt-1 space-y-1">
                 {sources.map((source) => (
-                    <li
-                        key={source.chunk_id}
-                        className="text-xs text-gray-600"
-                    >
-                        {source.document_title} — chunk #
-                        {source.chunk_index} ({source.score.toFixed(2)})
+                    <li key={source.chunk_id} className="text-xs text-gray-600">
+                        {source.document_title} — chunk #{source.chunk_index} (
+                        {source.score.toFixed(2)})
+                        {/* Day 35 — page/section only when the
+                            chunk has them; older sources have
+                            neither and show the plain form. */}
+                        {source.page != null && ` · p. ${source.page}`}
+                        {source.section != null &&
+                            source.section !== '' &&
+                            ` · § ${source.section}`}
                     </li>
                 ))}
             </ul>
@@ -98,16 +110,33 @@ export default function ConversationShow({
     const [messages, setMessages] = useState<ConversationMessage[]>(
         conversation.messages,
     );
+    // Day 40 — the header title is state, not the static prop:
+    // the first answer auto-titles the conversation server-side,
+    // and the ask responses carry the new title back. Without
+    // this, the header kept showing "Untitled conversation"
+    // until a reload (the Day 29 screenshots' cosmetic bug).
+    const [title, setTitle] = useState(conversation.title);
     const [input, setInput] = useState('');
     const [loading, setLoading] = useState(false);
     // Thread-level error (e.g. the provider failed with 502).
     const [error, setError] = useState<string | null>(null);
     // Inline validation error from a 422, shown under the composer.
-    const [validationError, setValidationError] = useState<string | null>(
-        null,
-    );
+    const [validationError, setValidationError] = useState<string | null>(null);
     // Text of the last message whose ask failed. Retry re-posts it.
     const [lastFailedText, setLastFailedText] = useState<string | null>(null);
+    // Day 39 — id of the saved question whose answer failed, when
+    // the question was saved (502 / stream error). Retry answers
+    // THIS message through the retry endpoint; when null, the
+    // question was never saved and retry re-posts the text.
+    const [lastFailedUserMessageId, setLastFailedUserMessageId] = useState<
+        number | null
+    >(null);
+    // Day 39 — temp id of the optimistic bubble for that question
+    // (stream failures only; the 502 path already swapped it for
+    // the saved copy). Retry swaps it for the server's copy.
+    const [lastFailedTempId, setLastFailedTempId] = useState<number | null>(
+        null,
+    );
     const endRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -124,6 +153,8 @@ export default function ConversationShow({
         setValidationError(null);
         setError(null);
         setLastFailedText(null);
+        setLastFailedUserMessageId(null);
+        setLastFailedTempId(null);
 
         // Optimistic bubble: the question appears immediately.
         // It is replaced by the server's copy once the ask
@@ -162,7 +193,10 @@ export default function ConversationShow({
     // fallback — the banner + Retry path applies instead.
     // 422/403 are deterministic (the non-streaming endpoint
     // would reject the same request), so they never fall back.
-    const sendStreamed = async (text: string, tempId: number): Promise<void> => {
+    const sendStreamed = async (
+        text: string,
+        tempId: number,
+    ): Promise<void> => {
         let response: Response;
 
         try {
@@ -245,6 +279,13 @@ export default function ConversationShow({
         let streamingId: number | null = null;
         let streamedContent = '';
         let streamErrorMessage: string | null = null;
+        // Day 39 — the saved question behind a stream error.
+        // A mutable box (not a plain let): TypeScript's
+        // control-flow narrowing would otherwise treat an
+        // assignment inside handleEvent as never happening.
+        const streamErrorUserMessage: {
+            current: ConversationMessage | null;
+        } = { current: null };
         let buffer = '';
         const decoder = new TextDecoder();
 
@@ -324,18 +365,23 @@ export default function ConversationShow({
                 setMessages((prev) => [
                     ...prev.filter(
                         (message) =>
-                            message.id !== tempId &&
-                            message.id !== streamingId,
+                            message.id !== tempId && message.id !== streamingId,
                     ),
                     event.user_message,
                     { ...event.assistant_message, sources: event.sources },
                 ]);
+                // Day 40 — the first answer sets the auto-title;
+                // show it now instead of on the next reload.
+                if (event.conversation.title !== null) {
+                    setTitle(event.conversation.title);
+                }
                 return 'done';
             }
 
             // 'error': the provider failed. No assistant message
             // was saved; the user message stays saved (Day 18/20).
             streamErrorMessage = event.message;
+            streamErrorUserMessage.current = event.user_message ?? null;
             return 'error';
         };
 
@@ -390,6 +436,12 @@ export default function ConversationShow({
                         "Couldn't get an answer — your question was saved.",
                 );
                 setLastFailedText(text);
+                // Day 39 — the question was saved: retry answers
+                // it, never re-posts it.
+                setLastFailedUserMessageId(
+                    streamErrorUserMessage.current?.id ?? null,
+                );
+                setLastFailedTempId(tempId);
             } else {
                 // Error before any delta — fall back once.
                 await sendNonStreaming(text, tempId);
@@ -422,8 +474,17 @@ export default function ConversationShow({
                 route('conversations.messages.store', conversation.id),
                 { message: text },
             );
-            const { user_message, assistant_message, sources } =
-                response.data;
+            const {
+                conversation: updated,
+                user_message,
+                assistant_message,
+                sources,
+            } = response.data;
+            // Day 40 — the first answer sets the auto-title; show
+            // it now instead of on the next reload.
+            if (updated.title !== null) {
+                setTitle(updated.title);
+            }
             setMessages((prev) => [
                 ...prev.filter((message) => message.id !== tempId),
                 user_message,
@@ -466,6 +527,9 @@ export default function ConversationShow({
                         "Couldn't get an answer — your question was saved.",
                 );
                 setLastFailedText(text);
+                // Day 39 — the question was saved: retry answers
+                // it, never re-posts it.
+                setLastFailedUserMessageId(saved?.id ?? null);
             } else if (status === 429) {
                 // Day 23 — rate-limited: the message was never
                 // saved, so drop the optimistic bubble and offer
@@ -498,21 +562,120 @@ export default function ConversationShow({
         }
     };
 
-    // Retry re-posts the same text as a NEW ask. If the first
-    // attempt already saved the user message (the 502 case), the
-    // thread ends up with two copies of the question — that is the
-    // honest trade-off: the server cannot know the retry is a
-    // repeat, and silently de-duplicating would hide a real
-    // message the user sent. Retry always uses the stream
-    // endpoint again (Day 20).
+    // Day 39 — safe retry. When the failed question was saved,
+    // answer THAT message through the retry endpoint: the server
+    // creates exactly one assistant message and no new user
+    // message, so retrying can never duplicate the question.
+    // When the question was never saved (422/429), re-post the
+    // text as before — nothing exists to duplicate.
     const retry = () => {
         if (lastFailedText === null) {
             return;
         }
         const text = lastFailedText;
+        const savedId = lastFailedUserMessageId;
+        const failedTempId = lastFailedTempId;
         setLastFailedText(null);
+        setLastFailedUserMessageId(null);
+        setLastFailedTempId(null);
         setError(null);
+
+        if (savedId !== null) {
+            void retrySaved(savedId, text, failedTempId);
+            return;
+        }
+
         void send(text);
+    };
+
+    // Day 39 — answer an already-saved question (see retry).
+    // On success the optimistic bubble (if still showing) is
+    // swapped for the saved copy and the answer is appended; a
+    // partial answer bubble from a failed stream is left alone.
+    // On a retryable failure (502/429/network) the retry state
+    // is restored so the button stays available; on 422 the
+    // question already has an answer and there is nothing left
+    // to retry. While waiting, the Thinking… bubble shows.
+    const retrySaved = async (
+        messageId: number,
+        text: string,
+        failedTempId: number | null,
+    ) => {
+        setError(null);
+        setLoading(true);
+
+        try {
+            const response = await window.axios.post<AskResponse>(
+                route('conversations.messages.retry', {
+                    conversation: conversation.id,
+                    message: messageId,
+                }),
+                {},
+            );
+            const {
+                conversation: updated,
+                user_message,
+                assistant_message,
+                sources,
+            } = response.data;
+            // Day 40 — a retried answer can also be the one that
+            // sets the auto-title; show it now.
+            if (updated.title !== null) {
+                setTitle(updated.title);
+            }
+            setMessages((prev) => [
+                ...prev.filter(
+                    (message) =>
+                        message.id !== failedTempId &&
+                        message.id !== user_message.id,
+                ),
+                user_message,
+                { ...assistant_message, sources },
+            ]);
+        } catch (caught) {
+            if (!isAxiosError<AskErrorResponse>(caught)) {
+                setError(
+                    'Something went wrong while sending your message. Please try again.',
+                );
+                setLastFailedText(text);
+                setLastFailedUserMessageId(messageId);
+                return;
+            }
+
+            const status = caught.response?.status;
+            const data = caught.response?.data;
+
+            if (status === 422) {
+                // Already answered (or not a question): nothing
+                // left to retry — say so plainly, no button.
+                setError(
+                    data?.message ?? 'This question already has an answer.',
+                );
+            } else if (status === 429) {
+                setError(
+                    "You're sending messages too quickly — please wait a moment and try again.",
+                );
+                setLastFailedText(text);
+                setLastFailedUserMessageId(messageId);
+            } else if (status === 502) {
+                setError(
+                    data?.message ??
+                        "Couldn't get an answer — your question was saved.",
+                );
+                setLastFailedText(text);
+                setLastFailedUserMessageId(messageId);
+            } else if (status === 403) {
+                setError('You do not have access to this conversation.');
+            } else {
+                setError(
+                    'Could not reach the server. Your question is saved — retry to try again.',
+                );
+                setLastFailedText(text);
+                setLastFailedUserMessageId(messageId);
+            }
+        } finally {
+            setLoading(false);
+        }
     };
 
     const canSend =
@@ -527,7 +690,7 @@ export default function ConversationShow({
         <AuthenticatedLayout
             header={
                 <PageHeader
-                    title={conversation.title}
+                    title={title}
                     actions={
                         <Link
                             href={route('conversations')}
@@ -539,22 +702,30 @@ export default function ConversationShow({
                 />
             }
         >
-            <Head title={conversation.title} />
+            <Head title={title} />
 
             <div className="py-6">
                 <div className="mx-auto max-w-3xl sm:px-6 lg:px-8">
                     {messages.length === 0 && !loading ? (
                         <div className="rounded-lg bg-white p-6 text-center shadow-sm">
                             <p className="text-sm text-gray-600">
-                                No messages yet. Ask the AI anything
-                                about {conversation.organization}
-                                &rsquo;s documents — answers are
-                                grounded in what it finds, with
-                                sources.
+                                No messages yet. Ask the AI anything about{' '}
+                                {conversation.organization}
+                                &rsquo;s documents — answers are grounded in
+                                what it finds, with sources.
                             </p>
                         </div>
                     ) : (
                         <div className="space-y-4">
+                            {/* Day 40 — only the latest 100
+                                messages are rendered; say so
+                                when older ones exist. */}
+                            {conversation.messages_truncated && (
+                                <p className="rounded-md border border-gray-200 bg-white px-4 py-3 text-sm text-gray-600 shadow-sm">
+                                    Showing the latest 100 messages — older
+                                    messages are hidden.
+                                </p>
+                            )}
                             {messages.map((message) => (
                                 <div
                                     key={message.id}
@@ -575,26 +746,29 @@ export default function ConversationShow({
                                         </p>
                                         {message.role === 'assistant' && (
                                             <SourcesList
-                                                sources={
-                                                    message.sources ?? []
-                                                }
+                                                sources={message.sources ?? []}
                                             />
                                         )}
                                         <p
-                                            className={`mt-2 text-xs ${message.role === 'user' ? 'text-indigo-200' : 'text-gray-500'}`}
+                                            className={`mt-2 text-xs ${message.role === 'user' ? 'text-indigo-100' : 'text-gray-500'}`}
                                         >
                                             {message.streaming
                                                 ? 'Responding…'
                                                 : message.pending
                                                   ? 'Sending…'
-                                                  : message.created_at}
+                                                  : formatDateTime(
+                                                        message.created_at,
+                                                    )}
                                         </p>
                                     </div>
                                 </div>
                             ))}
 
                             {loading && !isStreaming && (
-                                <div className="flex justify-start">
+                                <div
+                                    role="status"
+                                    className="flex justify-start"
+                                >
                                     <div className="rounded-lg bg-white px-4 py-3 text-sm text-gray-600 shadow-sm">
                                         Thinking
                                         <span className="ml-1 inline-flex gap-1">
@@ -640,10 +814,7 @@ export default function ConversationShow({
 
                     <div className="sticky bottom-0 mt-6 bg-gray-100 pb-2 pt-2">
                         <div className="rounded-lg bg-white p-3 shadow-sm">
-                            <label
-                                htmlFor="chat-message"
-                                className="sr-only"
-                            >
+                            <label htmlFor="chat-message" className="sr-only">
                                 Message
                             </label>
                             <textarea

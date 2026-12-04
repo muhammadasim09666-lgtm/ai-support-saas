@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Organization;
 use App\Models\User;
+use Database\Seeders\DemoSeeder;
 use Illuminate\Support\Str;
 
 /**
@@ -156,6 +157,11 @@ class OrganizationContext
             'name' => $organization->name,
             'slug' => $organization->slug,
             'role' => $user->roleIn($organization),
+            // Day 50 — the demo org's content is synthetic sample
+            // data; the layout shows a "Demo data" banner when
+            // this is true. Keyed on the seeder's slug, so a real
+            // organization can never be labelled demo.
+            'is_demo' => $organization->slug === DemoSeeder::DEMO_ORG_SLUG,
         ];
     }
 }

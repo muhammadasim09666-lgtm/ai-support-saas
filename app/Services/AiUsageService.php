@@ -140,8 +140,12 @@ class AiUsageService
     /**
      * Totals for one organization, optionally since $since.
      * estimated_cost is a float (sums of decimal(10,6)).
+     * estimated_requests counts the rows the provider did not
+     * report token counts for (is_estimated) — the UI marks
+     * any aggregate containing them as approximate (Day 42:
+     * no false precision for estimated cost).
      *
-     * @return array{requests: int, input_tokens: int, output_tokens: int, total_tokens: int, estimated_cost: float}
+     * @return array{requests: int, input_tokens: int, output_tokens: int, total_tokens: int, estimated_cost: float, estimated_requests: int}
      */
     public function totalsForOrganization(Organization $organization, ?Carbon $since = null): array
     {
@@ -151,6 +155,7 @@ class AiUsageService
             ->selectRaw('COALESCE(SUM(output_tokens), 0) as output_tokens')
             ->selectRaw('COALESCE(SUM(total_tokens), 0) as total_tokens')
             ->selectRaw('COALESCE(SUM(estimated_cost), 0) as estimated_cost')
+            ->selectRaw('COALESCE(SUM(CASE WHEN is_estimated THEN 1 ELSE 0 END), 0) as estimated_requests')
             ->first();
 
         return [
@@ -159,6 +164,7 @@ class AiUsageService
             'output_tokens' => (int) $row->output_tokens,
             'total_tokens' => (int) $row->total_tokens,
             'estimated_cost' => (float) $row->estimated_cost,
+            'estimated_requests' => (int) $row->estimated_requests,
         ];
     }
 
@@ -167,7 +173,7 @@ class AiUsageService
      * first. Each entry carries the provider name plus the same
      * aggregates as totalsForOrganization().
      *
-     * @return list<array{provider: string, requests: int, input_tokens: int, output_tokens: int, total_tokens: int, estimated_cost: float}>
+     * @return list<array{provider: string, requests: int, input_tokens: int, output_tokens: int, total_tokens: int, estimated_cost: float, estimated_requests: int}>
      */
     public function byProvider(Organization $organization, ?Carbon $since = null): array
     {
@@ -179,7 +185,7 @@ class AiUsageService
      * requests first. Each entry carries the request type plus
      * the same aggregates as totalsForOrganization().
      *
-     * @return list<array{request_type: string, requests: int, input_tokens: int, output_tokens: int, total_tokens: int, estimated_cost: float}>
+     * @return list<array{request_type: string, requests: int, input_tokens: int, output_tokens: int, total_tokens: int, estimated_cost: float, estimated_requests: int}>
      */
     public function byRequestType(Organization $organization, ?Carbon $since = null): array
     {
@@ -191,7 +197,7 @@ class AiUsageService
      * requests first. Grouping by model alone would merge the same
      * model name across providers, so the group is (provider, model).
      *
-     * @return list<array{provider: string, model: string, requests: int, input_tokens: int, output_tokens: int, total_tokens: int, estimated_cost: float}>
+     * @return list<array{provider: string, model: string, requests: int, input_tokens: int, output_tokens: int, total_tokens: int, estimated_cost: float, estimated_requests: int}>
      */
     public function byModel(Organization $organization, ?Carbon $since = null): array
     {
@@ -203,6 +209,7 @@ class AiUsageService
             ->selectRaw('COALESCE(SUM(output_tokens), 0) as output_tokens')
             ->selectRaw('COALESCE(SUM(total_tokens), 0) as total_tokens')
             ->selectRaw('COALESCE(SUM(estimated_cost), 0) as estimated_cost')
+            ->selectRaw('COALESCE(SUM(CASE WHEN is_estimated THEN 1 ELSE 0 END), 0) as estimated_requests')
             ->groupBy('provider', 'model')
             ->orderByDesc('requests')
             ->orderBy('provider')
@@ -216,6 +223,7 @@ class AiUsageService
                 'output_tokens' => (int) $row->output_tokens,
                 'total_tokens' => (int) $row->total_tokens,
                 'estimated_cost' => (float) $row->estimated_cost,
+                'estimated_requests' => (int) $row->estimated_requests,
             ])
             ->all();
     }
@@ -225,7 +233,7 @@ class AiUsageService
      * days), zero-filled: every day in the range appears, even
      * days with no usage rows. Days are ascending, oldest first.
      *
-     * @return list<array{date: string, requests: int, input_tokens: int, output_tokens: int, total_tokens: int, estimated_cost: float}>
+     * @return list<array{date: string, requests: int, input_tokens: int, output_tokens: int, total_tokens: int, estimated_cost: float, estimated_requests: int}>
      */
     public function byDay(Organization $organization, Carbon $start, Carbon $end): array
     {
@@ -238,6 +246,7 @@ class AiUsageService
             ->selectRaw('COALESCE(SUM(output_tokens), 0) as output_tokens')
             ->selectRaw('COALESCE(SUM(total_tokens), 0) as total_tokens')
             ->selectRaw('COALESCE(SUM(estimated_cost), 0) as estimated_cost')
+            ->selectRaw('COALESCE(SUM(CASE WHEN is_estimated THEN 1 ELSE 0 END), 0) as estimated_requests')
             ->groupBy('day')
             ->orderBy('day')
             ->get()
@@ -256,6 +265,7 @@ class AiUsageService
                 'output_tokens' => $row ? (int) $row->output_tokens : 0,
                 'total_tokens' => $row ? (int) $row->total_tokens : 0,
                 'estimated_cost' => $row ? (float) $row->estimated_cost : 0.0,
+                'estimated_requests' => $row ? (int) $row->estimated_requests : 0,
             ];
         }
 
@@ -303,6 +313,20 @@ class AiUsageService
             ->count();
     }
 
+    /**
+     * Day 48 — whether the organization has any usage rows at
+     * all. The usage page used to answer this with a second full
+     * totals aggregate (same scan as the period totals, just
+     * without the cutoff); an EXISTS check on the indexed
+     * organization_id is the same answer for one index lookup.
+     */
+    public function hasAnyUsage(Organization $organization): bool
+    {
+        return AiUsage::query()
+            ->where('organization_id', $organization->id)
+            ->exists();
+    }
+
     /** Earliest usage row date for one organization, or null when there is none. */
     public function earliestUsageDate(Organization $organization): ?Carbon
     {
@@ -323,6 +347,7 @@ class AiUsageService
             ->selectRaw('COALESCE(SUM(output_tokens), 0) as output_tokens')
             ->selectRaw('COALESCE(SUM(total_tokens), 0) as total_tokens')
             ->selectRaw('COALESCE(SUM(estimated_cost), 0) as estimated_cost')
+            ->selectRaw('COALESCE(SUM(CASE WHEN is_estimated THEN 1 ELSE 0 END), 0) as estimated_requests')
             ->groupBy($groupColumn)
             ->orderByDesc('requests')
             ->orderBy($groupColumn)
@@ -334,6 +359,7 @@ class AiUsageService
                 'output_tokens' => (int) $row->output_tokens,
                 'total_tokens' => (int) $row->total_tokens,
                 'estimated_cost' => (float) $row->estimated_cost,
+                'estimated_requests' => (int) $row->estimated_requests,
             ])
             ->all();
     }

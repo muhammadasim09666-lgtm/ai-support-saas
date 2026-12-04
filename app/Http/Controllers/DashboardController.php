@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Document;
+use App\Models\Organization;
 use App\Services\OrganizationContext;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
@@ -33,13 +35,23 @@ class DashboardController extends Controller
                     'estimated_cost' => 0.00,
                 ],
                 'recent_conversations' => [],
+                'onboarding' => $this->onboardingState(null, 0, 0, 0, 0, 0),
             ]);
         }
 
+        $documentsCount = Document::forOrganization($organization)->count();
+        $processingCount = Document::forOrganization($organization)
+            ->whereIn('status', ['pending', 'processing'])->count();
+        $readyCount = Document::forOrganization($organization)
+            ->where('status', 'ready')->count();
+        $failedCount = Document::forOrganization($organization)
+            ->where('status', 'failed')->count();
+        $conversationsCount = $organization->conversations()->count();
+
         return Inertia::render('Dashboard', [
             'stats' => [
-                'documents_count' => $organization->documents()->count(),
-                'conversations_count' => $organization->conversations()->count(),
+                'documents_count' => $documentsCount,
+                'conversations_count' => $conversationsCount,
                 'ai_requests_count' => $organization->aiUsage()->count(),
                 'estimated_cost' => (float) $organization->aiUsage()->sum('estimated_cost'),
             ],
@@ -52,6 +64,48 @@ class DashboardController extends Controller
                     'title' => $conversation->title ?? 'Untitled conversation',
                     'created_at' => $conversation->created_at->toDateTimeString(),
                 ]),
+            'onboarding' => $this->onboardingState(
+                $organization, $documentsCount, $processingCount,
+                $readyCount, $failedCount, $conversationsCount,
+            ),
         ]);
+    }
+
+    /**
+     * Day 38 — first-run onboarding state, derived from real data.
+     * The checklist renders for the organization/upload/processing
+     * stages only. Once a document is ready (stage ask) the user is
+     * set up, so the guidance disappears instead of nagging a
+     * returning user; the next action (ask a question) is previewed
+     * as step 3 of the checklist while documents are processing.
+     * The organization stage is defensive only — the
+     * EnsureOrganization middleware auto-creates a personal
+     * organization, so a live user always has one.
+     */
+    private function onboardingState(
+        ?Organization $organization,
+        int $documentsCount,
+        int $processingCount,
+        int $readyCount,
+        int $failedCount,
+        int $conversationsCount,
+    ): array {
+        $stage = match (true) {
+            $organization === null => 'organization',
+            $readyCount === 0 && $processingCount > 0 => 'processing',
+            $readyCount === 0 => 'upload',
+            $conversationsCount === 0 => 'ask',
+            default => 'done',
+        };
+
+        return [
+            'stage' => $stage,
+            'organization_name' => $organization?->name,
+            'documents_count' => $documentsCount,
+            'processing_count' => $processingCount,
+            'ready_count' => $readyCount,
+            'failed_count' => $failedCount,
+            'conversations_count' => $conversationsCount,
+        ];
     }
 }

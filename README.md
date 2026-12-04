@@ -8,9 +8,10 @@ don't contain the answer. Multi-tenant by design: every organization
 sees only its own documents, conversations, and usage.
 
 Status: **30-day plan complete** (2026-12-03, 1 hour/day, $0
-budget) · **291 tests passing (1,848 assertions)** · 15 migrations ·
-Laravel 13 + React · GitHub: live · Deploy: Docker + Render config
-ready, not yet deployed (see [Deployment](#deployment)).
+budget) · **418 tests passing (2,770 assertions)** · 16 migrations ·
+Laravel 13 + React · GitHub: live · Deploy: live on a VPS since
+2026-12-03 — https://ai-support.srv2057507.hstgr.cloud (see
+[Deployment](#deployment)).
 
 ## 30-day plan — complete
 
@@ -19,8 +20,12 @@ answers every technical and product check with evidence and scores
 the Definition of Done **24 of 26** (React 19 and shadcn/ui not
 done). [Next 90 days](docs/NEXT-90-DAYS.md) is the client-acquisition
 and product-improvement plan: deploy, real-provider verification,
-profiles live, first proposals. Honest headline: no live deployment,
-no real-provider call, no clients, no income yet.
+profiles live, first proposals. Honest headline: live on a VPS
+since 2026-12-03; no real-provider call, no clients, no income yet.
+Days 31–36 (second sprint) added a repo audit, the MVP journey doc,
+tenant-isolation regression tests, duplicate handling + failed-document
+retry, RAG source references (page/section), and a 14-case RAG
+evaluation set.
 
 ## Problem
 
@@ -131,6 +136,12 @@ See the product running, not just described:
   of the running app, each checked visually (landing, login,
   dashboard, documents, conversations, two answered threads with
   sources, usage). No mockups.
+- **Demo data (one command):** `php artisan db:seed --class=DemoSeeder`,
+  then sign in as `demo@example.com` / `demo-password` — a fictional
+  outdoor-gear shop with 3 processed documents, 3 answered
+  conversations, and matching usage rows, labelled "Demo data" in the
+  UI. Details, re-run/wipe, and rules in
+  [docs/demo-data.md](docs/demo-data.md).
 - **Technical case study:**
   [docs/CASE_STUDY.md](docs/CASE_STUDY.md) — Problem →
   Architecture → Implementation → AI/RAG → Security → Result.
@@ -358,8 +369,8 @@ php artisan test --filter=DocumentsTest
 npm run build                       # runs tsc first — the only automated check on React/TSX
 ```
 
-**291 tests passing (1,848 assertions)** as of Day 30,
-2026-12-03. The suite covers, per
+**418 tests passing (2,770 assertions)** as of Day 55,
+2026-12-04. The suite covers, per
 [docs/TESTING.md](docs/TESTING.md): registration/login and the
 Breeze auth flows, organization access and tenant isolation
 (cross-org 403 on every resource route), document upload and
@@ -371,7 +382,10 @@ usage recording and the dashboard (including the Day 25 fix where
 "recent requests" ignored the selected period), error handling
 (404/403/419/429/500 pages, rate limits, timeouts, empty output),
 and the Day 24 security audit (mass assignment, file access,
-secrets, prompt injection). It passes in random order — no
+secrets, prompt injection), plus Days 31–36: cross-tenant
+regression probes, duplicate handling and failed-document retry,
+RAG source references (PDF page / Markdown section), and a
+14-case RAG evaluation set. It passes in random order — no
 inter-test dependencies.
 
 **What the suite does not cover** (stated plainly): no line/branch
@@ -386,29 +400,33 @@ be produced in PHPUnit (verified live instead).
 
 ## Deployment
 
-Docker + Render config is ready — see
-[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the full checklist:
+**Live since 2026-12-03** at
+https://ai-support.srv2057507.hstgr.cloud — a Hostinger VPS,
+own Docker container (`ai-support-saas`, 127.0.0.1:8081:80),
+Traefik routing by hostname with a Let's Encrypt certificate,
+named volumes for the SQLite database and uploaded files. See
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the full record:
 `Dockerfile` (multi-stage: Node 22 builds assets, PHP 8.3 +
 Apache serves, `poppler-utils` included), `docker-entrypoint.sh`
 (migrates, caches config/routes/views, starts `queue:work`,
-serves), `render.yaml` (free tier, health check `GET /up`),
-and a commented production block in `.env.example`.
+serves), and the `render.yaml` (free tier, health check
+`GET /up`) that the VPS deploy superseded — Render requires a
+card even for the Free tier ($1 temporary authorization), and
+none was added. The Dockerfile was built on the VPS (two
+defects found and fixed there: missing `libxml2-dev`; the
+entrypoint not applying `APACHE_DOCUMENT_ROOT`).
 
-**Not yet deployed.** There is no live instance and no hosting
-account. The GitHub repo is live —
+The GitHub repo is live —
 https://github.com/muhammadasim09666-lgtm/ai-support-saas (public,
 created by the owner on 2026-12-03; code pushed 2026-12-03) — but
-the demo screenshots and video are not on GitHub (the push tool
-rejects binaries), so the demo links in this README 404 on
-GitHub until those files are hosted elsewhere (see
-[Next 90 days](docs/NEXT-90-DAYS.md), Week 1). Render requires
-a card even for the Free tier ($1 temporary authorization). **Honest caveat:** on Render Free the
-filesystem is ephemeral, so the SQLite database and uploaded
-documents are lost on redeploy/restart unless a persistent disk
-is attached (paid) or storage moves to Postgres + object storage
-— the three options are laid out in `docs/DEPLOYMENT.md`. The
-free tier also spins down after inactivity, which pauses the
-queue worker until the next request wakes the service.
+the demo screenshots and video are not on GitHub, so the demo
+links in this README 404 on GitHub until those files are hosted
+elsewhere (see [Next 90 days](docs/NEXT-90-DAYS.md), Week 1).
+**Honest caveat:** on the VPS the SQLite database and uploaded
+documents live in named Docker volumes, so they survive container
+restarts and redeploys; moving to Postgres + object storage is
+still future work — the options are laid out in
+`docs/DEPLOYMENT.md`.
 
 ## Known limitations
 
@@ -416,8 +434,11 @@ queue worker until the next request wakes the service.
   not meaning. It is a stand-in for building the plumbing, not a
   production provider. Real-provider behavior (Ollama/OpenAI) is
   implemented but tested with faked HTTP responses only.
-- The Dockerfile has never been built — Docker is not installed
-  on the dev server. The first deploy validates it.
+- The Dockerfile was built on the VPS deploy (2026-12-03) —
+  Docker is not installed on the dev server, so local builds
+  are still untested. Two defects were found and fixed on the
+  first VPS build (missing `libxml2-dev`; the entrypoint not
+  applying `APACHE_DOCUMENT_ROOT`).
 - First visual browser check done on Day 29: real headless-Chrome
   screenshots of the running app (see [Demo and case study](#demo-and-case-study)).
   Those screenshots found one small UI bug: on `/usage` the sidebar
@@ -447,5 +468,5 @@ saga (six VM wipes) and every bug found along the way.
 
 **Week 1 of the 90-day plan** ([docs/NEXT-90-DAYS.md](docs/NEXT-90-DAYS.md)):
 host the demo screenshots + video so the README's demo links work
-from GitHub, start the Render deploy (card decision pending), and
-put the Upwork profile live for this specialization.
+from GitHub, and put the Upwork profile live for this
+specialization. (The VPS deploy is done — Render was superseded.)

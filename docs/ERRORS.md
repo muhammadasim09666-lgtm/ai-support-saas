@@ -16,7 +16,7 @@ and a failed request never leaves a half-saved state behind.
 | 422 | Validation failed (upload, ask message, title, org name) | Plain-language message naming the field and the fix (see below) | Nothing | Yes — fix the input |
 | 429 | Rate limit exceeded (see table) | "Too many requests — please wait a moment and try again." (JSON for API/SSE callers, friendly page for page requests); chat shows a banner + Retry | Nothing | Yes — after a pause |
 | 500 | Anything else — an unhandled exception | "Something went wrong on our side." + "Please try again later." — the same text whether `APP_DEBUG` is on or off; never the exception message, never a trace | The exception, with request context (see Logging) | Yes — once; if it repeats, report it |
-| 502 | The AI provider failed to answer (both ask endpoints, JSON + SSE error event) | "The AI assistant could not answer right now. Your message was saved — please try again." — or the timeout text below | Warning with org/user/provider/model/request_type/timeout flag (see Logging) | Yes — the question is already saved |
+| 502 | The AI provider failed to answer (both ask endpoints, JSON + SSE error event) | "The AI assistant could not answer right now. Your message was saved — please try again." — or the timeout text below, or the rate-limit text below | Warning with org/user/provider/model/request_type/timeout flag (see Logging) | Yes — the question is already saved |
 
 How each status is rendered (`bootstrap/app.php`, `withExceptions`):
 
@@ -52,12 +52,18 @@ runs first).
 |---|---|---|---|
 | `POST /conversations/{id}/messages` | `ask` | 30/min | user id (IP fallback) |
 | `POST /conversations/{id}/messages/stream` | `ask` | 30/min | user id (IP fallback) — same bucket as the non-streaming ask |
+| `POST /conversations/{id}/messages/{message}/retry` | `ask` | 30/min | user id (IP fallback) — same bucket as the asks (Day 39), so a retry cannot buy a second quota |
 | `POST /documents` | `upload` | 10/min | user id (IP fallback) |
+| `POST /documents/{document}/retry` | `upload` | 10/min | user id (IP fallback) — same bucket as uploads (Day 34) |
 | `POST /conversations` | `conversations` | 10/min | user id (IP fallback) |
-| `POST /login` | (Breeze `LoginRequest`) | 5 attempts per email+IP | email+IP — already existed, **not** duplicated by a route throttle |
+| `POST /login` | (Breeze `LoginRequest`) | 5 attempts per email | email only — Day 46 (M-1): the old email+IP key was bypassable because the app trusts every proxy, so `X-Forwarded-For` is client-spoofable. An attacker can burn a victim's 5 attempts in a minute, but cannot guess without limit. |
+| `POST /register` | `register` | 5/min per email + 10/min per IP | two buckets (Day 46) — registration is unauthenticated and creates a user + organization + verification email |
+| `POST /forgot-password`, `POST /reset-password` | `password-reset` | 5/min per email + 10/min per IP | two buckets (Day 46) — both send email; forgot-password is a classic email-bombing vector |
 
 Env overrides: `RATE_LIMIT_ASK_PER_MINUTE`, `RATE_LIMIT_UPLOAD_PER_MINUTE`,
-`RATE_LIMIT_CONVERSATIONS_PER_MINUTE`.
+`RATE_LIMIT_CONVERSATIONS_PER_MINUTE`, `RATE_LIMIT_REGISTER_PER_MINUTE`,
+`RATE_LIMIT_REGISTER_PER_MINUTE_PER_IP`, `RATE_LIMIT_PASSWORD_RESET_PER_MINUTE`,
+`RATE_LIMIT_PASSWORD_RESET_PER_MINUTE_PER_IP`.
 
 A 429 is returned **before any work happens** — the throttle middleware
 runs before the controller, so a rate-limited ask saves no message at
@@ -95,6 +101,28 @@ error event):
 
 instead of the generic provider-failure text. The question is still
 saved; no assistant message, no usage row.
+
+## Provider rate limits (Day 47)
+
+Not the app's own throttle above — this is the **provider** saying
+no (HTTP 429 from Ollama or OpenAI). `AiProviderRateLimitException`
+(extends `AiProviderException`) is thrown by both providers when a
+response comes back 429, in `post()` and `postStream()` alike, so
+chat, streaming, structured generation, and embeddings all
+distinguish it. `FallbackAiProvider` rethrows a rate limit when
+both providers were rate limited, so the distinction survives a
+fallback — and the fallback still runs when only the primary is
+rate limited, so a busy primary can recover through the fallback.
+
+What the user sees on a provider rate limit (both ask endpoints,
+and the stream error event):
+
+> "The AI service is busy right now — please try again in a moment."
+
+instead of the generic provider-failure text. The question is still
+saved; no assistant message, no usage row; the Day 39 retry endpoint
+answers the same saved question once the provider recovers. The log
+line carries a `rate_limited` flag alongside the `timeout` flag.
 
 ## Invalid AI output
 
@@ -176,9 +204,9 @@ What is logged, and what is never logged:
 - **Provider failures** (both ask endpoints): one `Log::warning`
   ("RAG answer failed for conversation.") with `conversation_id`,
   `organization_id`, `user_id`, `provider`, `model`,
-  `request_type`, `timeout` (bool), and the exception message. The
-  message is the provider's short error text — never a key, never a
-  prompt, never a response.
+  `request_type`, `timeout` (bool), `rate_limited` (bool, Day 47),
+  and the exception message. The message is the provider's short
+  error text — never a key, never a prompt, never a response.
 - **Failed documents**: `Log::warning` from `ProcessDocument::failDocument`
   with `document_id`, `organization_id`, and the error message.
 - **5xx**: Laravel's default exception reporting (the log channel),

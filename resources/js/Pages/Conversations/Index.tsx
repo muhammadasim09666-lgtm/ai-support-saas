@@ -2,6 +2,7 @@ import PageHeader from '@/Components/PageHeader';
 import Placeholder from '@/Components/Placeholder';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { PaginatedConversations } from '@/types';
+import { formatDateTime } from '@/utils/format';
 import { Head, Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 
@@ -33,9 +34,7 @@ export default function ConversationsIndex({
                 route('conversations.show', response.data.conversation.id),
             );
         } catch {
-            setCreateError(
-                'Could not start a conversation. Please try again.',
-            );
+            setCreateError('Could not start a conversation. Please try again.');
             setCreating(false);
         }
     };
@@ -83,39 +82,39 @@ export default function ConversationsIndex({
                     ) : (
                         <div className="overflow-hidden bg-white shadow-sm sm:rounded-lg">
                             <ul className="divide-y divide-gray-200">
-                                {conversations.data.map(
-                                    (conversation) => (
-                                        <li key={conversation.id}>
-                                            <Link
-                                                href={route(
-                                                    'conversations.show',
-                                                    conversation.id,
+                                {conversations.data.map((conversation) => (
+                                    <li key={conversation.id}>
+                                        <Link
+                                            href={route(
+                                                'conversations.show',
+                                                conversation.id,
+                                            )}
+                                            className="block px-6 py-4 hover:bg-gray-50"
+                                        >
+                                            <div className="flex items-center justify-between gap-4">
+                                                <span className="truncate text-sm font-medium text-gray-900">
+                                                    {conversation.title ??
+                                                        'Untitled conversation'}
+                                                </span>
+                                                <span className="shrink-0 text-xs text-gray-500">
+                                                    {
+                                                        conversation.messages_count
+                                                    }{' '}
+                                                    {conversation.messages_count ===
+                                                    1
+                                                        ? 'message'
+                                                        : 'messages'}
+                                                </span>
+                                            </div>
+                                            <p className="mt-1 text-xs text-gray-500">
+                                                Updated{' '}
+                                                {formatDateTime(
+                                                    conversation.updated_at,
                                                 )}
-                                                className="block px-6 py-4 hover:bg-gray-50"
-                                            >
-                                                <div className="flex items-center justify-between gap-4">
-                                                    <span className="truncate text-sm font-medium text-gray-900">
-                                                        {conversation.title ??
-                                                            'Untitled conversation'}
-                                                    </span>
-                                                    <span className="shrink-0 text-xs text-gray-500">
-                                                        {
-                                                            conversation.messages_count
-                                                        }{' '}
-                                                        {conversation.messages_count ===
-                                                        1
-                                                            ? 'message'
-                                                            : 'messages'}
-                                                    </span>
-                                                </div>
-                                                <p className="mt-1 text-xs text-gray-500">
-                                                    Updated{' '}
-                                                    {conversation.updated_at}
-                                                </p>
-                                            </Link>
-                                        </li>
-                                    ),
-                                )}
+                                            </p>
+                                        </Link>
+                                    </li>
+                                ))}
                             </ul>
 
                             {conversations.links.length > 3 && (
@@ -144,8 +143,14 @@ export default function ConversationsIndex({
                                                         two entities are decoded here and
                                                         nothing else can reach the DOM. */}
                                                     {link.label
-                                                        .replace(/&laquo;/g, '«')
-                                                        .replace(/&raquo;/g, '»')}
+                                                        .replace(
+                                                            /&laquo;/g,
+                                                            '«',
+                                                        )
+                                                        .replace(
+                                                            /&raquo;/g,
+                                                            '»',
+                                                        )}
                                                 </Link>
                                             ),
                                         )}

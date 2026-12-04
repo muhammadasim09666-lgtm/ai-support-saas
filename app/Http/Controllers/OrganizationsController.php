@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Organization;
+use App\Models\User;
 use App\Services\OrganizationContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -12,7 +13,9 @@ use Inertia\Response;
 
 /**
  * Minimal organization surface (Day 7): list, create, view, switch.
- * No member management or deletion UI yet — that is Day 8.
+ * Day 43 adds rename (owner/admin) and member role changes.
+ * No invitations: the mailer is 'log' with no real mailbox
+ * configured, so an invite email would never reach a person.
  */
 class OrganizationsController extends Controller
 {
@@ -79,6 +82,69 @@ class OrganizationsController extends Controller
                 ]),
             ],
         ]);
+    }
+
+    /**
+     * Day 43 — rename the organization. Owner/admin only (the
+     * `update` policy). The slug is a stable identifier set at
+     * creation, so a rename never changes it.
+     */
+    public function update(Request $request, Organization $organization): RedirectResponse
+    {
+        Gate::authorize('update', $organization);
+
+        $validated = $request->validate([
+            'name' => 'required|string|max:255',
+        ], [
+            'name.required' => 'Please give the organization a name.',
+            'name.max' => 'Keep the organization name under 255 characters.',
+        ]);
+
+        $organization->update(['name' => $validated['name']]);
+
+        return redirect()->route('organizations.show', $organization)
+            ->with('success', 'Organization renamed.');
+    }
+
+    /**
+     * Day 43 — change a member's role. Owner/admin only (the
+     * `update` policy). Only the admin/member roles can be assigned
+     * here: the owner role is never granted or removed through this
+     * endpoint, and nobody can change their own role (that would
+     * let an admin demote themselves and strand the organization).
+     * The target must already be a member, or this 404s.
+     */
+    public function updateMemberRole(Request $request, Organization $organization, User $user): RedirectResponse
+    {
+        Gate::authorize('update', $organization);
+
+        $member = $organization->users()->findOrFail($user->id);
+
+        $validated = $request->validate([
+            'role' => 'required|in:admin,member',
+        ], [
+            'role.required' => 'Please choose a role.',
+            'role.in' => 'Role must be admin or member.',
+        ]);
+
+        if ($member->pivot->role === 'owner') {
+            return back()->withErrors([
+                'role' => 'The organization owner keeps the owner role.',
+            ]);
+        }
+
+        if ($member->id === $request->user()->id) {
+            return back()->withErrors([
+                'role' => 'You cannot change your own role.',
+            ]);
+        }
+
+        $organization->users()->updateExistingPivot($member->id, [
+            'role' => $validated['role'],
+        ]);
+
+        return redirect()->route('organizations.show', $organization)
+            ->with('success', "{$member->name} is now {$validated['role']}.");
     }
 
     /**

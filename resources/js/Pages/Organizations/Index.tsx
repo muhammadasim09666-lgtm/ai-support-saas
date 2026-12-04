@@ -45,8 +45,8 @@ export default function OrganizationsIndex({
                                 Your organizations
                             </h3>
                             <p className="mt-1 text-sm text-gray-600">
-                                Switch between the workspaces you belong
-                                to. Data is always scoped to the current
+                                Switch between the workspaces you belong to.
+                                Data is always scoped to the current
                                 organization.
                             </p>
 
@@ -113,10 +113,7 @@ export default function OrganizationsIndex({
 
                             <form onSubmit={submit} className="mt-4 max-w-md">
                                 <div>
-                                    <InputLabel
-                                        htmlFor="name"
-                                        value="Name"
-                                    />
+                                    <InputLabel htmlFor="name" value="Name" />
 
                                     <TextInput
                                         id="name"

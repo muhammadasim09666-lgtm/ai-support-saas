@@ -64,6 +64,13 @@ class UsageController extends Controller
 
         $totals = $usage->totalsForOrganization($organization, $since);
 
+        // Day 42 — all-time usage, so the page can tell "no usage
+        // ever" from "no usage in this period": a 7-day view of an
+        // org with older usage must not claim "No AI usage yet".
+        // Day 48 — hasAnyUsage is an EXISTS check, not a second
+        // full totals aggregate.
+        $hasAnyUsage = $usage->hasAnyUsage($organization);
+
         return Inertia::render('Usage/Index', [
             // Day 29 fix: this used to be 'organization' (a plain name
             // string), which overrode the shared 'organization' object
@@ -75,6 +82,7 @@ class UsageController extends Controller
             'period' => $period,
             'totals' => $this->formatTotals($totals),
             'estimated_rows' => $usage->estimatedCount($organization, $since),
+            'has_any_usage' => $hasAnyUsage,
             'by_day' => array_map(
                 fn (array $day) => $this->formatTotals($day),
                 $usage->byDay($organization, $rangeStart, $rangeEnd),
@@ -107,8 +115,10 @@ class UsageController extends Controller
                 'output_tokens' => 0,
                 'total_tokens' => 0,
                 'estimated_cost' => 0.0,
+                'estimated_requests' => 0,
             ]),
             'estimated_rows' => 0,
+            'has_any_usage' => false,
             'by_day' => [],
             'by_model' => [],
             'by_provider' => [],
